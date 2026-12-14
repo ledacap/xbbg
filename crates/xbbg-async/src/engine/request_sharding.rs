@@ -809,9 +809,7 @@ mod tests {
                     serde_json::json!({"PX_LAST": misses}),
                 ),
             ] {
-                batch
-                    .schema_metadata_mut()
-                    .insert(key.into(), value.to_string());
+                batch.schema_metadata_mut().insert(key, value.to_string());
             }
         }
         let first_schema = first.schema();
@@ -889,8 +887,8 @@ mod tests {
             Arc::new(Float64Array::from(vec![Some(2.0)])) as ArrayRef,
         );
         second.schema_metadata_mut().insert(
-            crate::diagnostics::METADATA_KEY_FIELD_EXCEPTIONS.into(),
-            r#"{"version":1,"entries":[],"securities":{"SYN_B":[0]}}"#.into(),
+            crate::diagnostics::METADATA_KEY_FIELD_EXCEPTIONS,
+            r#"{"version":1,"entries":[],"securities":{"SYN_B":[0]}}"#,
         );
         let error = concat_sharded_batches(vec![first, second]).unwrap_err();
         assert!(error.to_string().contains("dictionary index out of range"));

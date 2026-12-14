@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::{self, Write as _};
 use std::io;
 
@@ -7,7 +7,7 @@ use arrow::array::{
     Float64Array, Int32Array, Int64Array, LargeBinaryArray, LargeStringArray, StringArray,
     UInt32Array, UInt64Array,
 };
-use arrow::datatypes::DataType;
+use arrow::datatypes::{DataType, Metadata};
 use arrow::record_batch::RecordBatch;
 use arrow::util::display::{ArrayFormatter, FormatOptions};
 use rmcp::ErrorData;
@@ -289,7 +289,7 @@ pub(crate) fn record_batch_to_json(
         .iter()
         .copied()
         .filter(|key| {
-            schema.metadata().contains_key(*key) && !metadata_output.metadata.contains_key(*key)
+            schema.metadata().contains_key(key) && !metadata_output.metadata.contains_key(*key)
         })
         .collect::<Vec<_>>();
     let columns_truncated = returned_columns < total_columns;
@@ -519,7 +519,7 @@ struct MetadataOutput {
 }
 
 fn build_metadata(
-    metadata: &HashMap<String, String>,
+    metadata: &Metadata,
     limits: &ResultLimits,
     component_budget: &mut ComponentBudget,
 ) -> Result<MetadataOutput, ErrorData> {
@@ -532,7 +532,7 @@ fn build_metadata(
         .min(inspection_bytes / MIN_INSPECTED_ENTRY_BYTES);
     let priority_count = PRIORITY_METADATA_KEYS
         .iter()
-        .filter(|key| metadata.contains_key(**key))
+        .filter(|key| metadata.contains_key(key))
         .count();
     let inspect_generic = metadata.len() <= entry_limit;
     let mut ordered_keys = Vec::with_capacity(priority_count.saturating_add(if inspect_generic {
@@ -1577,6 +1577,7 @@ impl ComponentBudget {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::sync::Arc;
 
     use arrow::array::{
