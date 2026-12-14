@@ -311,6 +311,8 @@ impl<'de> Deserialize<'de> for Operation {
 /// Tells the pump which Arrow schema/extractor to use for the response.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ExtractorType {
+    /// BEQS: one row per security. BeqsRequest defaults to the generic extractor.
+    Beqs,
     /// BQL: Bloomberg Query Language responses.
     Bql,
     /// BSRCH: Bloomberg Search responses.
@@ -336,6 +338,7 @@ impl ExtractorType {
     /// Parse extractor type from string (from Python).
     pub fn parse(s: &str) -> Option<Self> {
         match s {
+            "beqs" => Some(Self::Beqs),
             "bql" => Some(Self::Bql),
             "bsrch" => Some(Self::Bsrch),
             "bulk" => Some(Self::BulkData),

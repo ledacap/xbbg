@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Added
 
+- **BREAKING (Rust): equity screens as one row per security (opt-in `beqs` extractor).** A `BeqsRequest` with `extractor: "beqs"` (`ExtractorType::Beqs`) returns the key column (`ticker`, or `security` under that key-column setting) followed by one column per screen column, typed from its values, instead of the generic `path`/`type`/`value_str`/`value_num` table. Each `securityData` entry of every partial response is one row, so securities are no longer split by indices that restart in each message, and a security whose screen columns are all empty is a row of nulls rather than missing. `securityError`, `fieldExceptions` and `eidData` go to the same `xbbg.*` metadata as reference data; a refused security has a row only with `include_security_errors`. Array or nested screen values, and values that do not fit their column's type, are null and counted in `xbbg.type_misses`. A `responseError` or a malformed `securityData` fails the request. Python exposes the opt-in extractor as `ExtractorHint.BEQS`. The default for BEQS is still the generic table in every binding; bindings that pass the extractor as a string can opt in with `"beqs"`. `ExtractorType` is not `#[non_exhaustive]`, so matches on it need the new variant.
 - **`xbbg-langgraph` supports Python 3.15.** Every package it depends on now publishes Python 3.15 wheels, so the adapter drops its `<3.15` bound and CI tests it on 3.15.
 
 ### Changed
