@@ -605,6 +605,32 @@ impl SubscriptionStatusState {
         &self.events
     }
 
+    /// Cursor at the end of this snapshot's event history: the number of
+    /// events ever recorded on this status handle (wrapping), including those
+    /// that have since rolled out of [`events`](Self::events).
+    ///
+    /// Store it after reading and pass it to [`events_since`](Self::events_since)
+    /// on a later snapshot of the same handle.
+    pub fn event_sequence(&self) -> u64 {
+        self.event_sequence
+    }
+
+    /// The events recorded after `cursor`, a value [`event_sequence`](Self::event_sequence)
+    /// returned on an earlier snapshot of the same handle, oldest first.
+    ///
+    /// Returns `None` when some of those events have already rolled out of the
+    /// bounded history (or `cursor` did not come from this handle): the caller
+    /// has missed events and should resynchronise from the current topic,
+    /// service and session state before reading on from `event_sequence()`.
+    pub fn events_since(
+        &self,
+        cursor: u64,
+    ) -> Option<std::collections::vec_deque::Iter<'_, SubscriptionEventInfo>> {
+        let unread = self.event_sequence.wrapping_sub(cursor);
+        let retained = self.events.len() as u64;
+        (unread <= retained).then(|| self.events.range((retained - unread) as usize..))
+    }
+
     pub fn field_errors(&self) -> &HashMap<String, HashMap<String, String>> {
         &self.field_errors
     }
@@ -1146,5 +1172,88 @@ mod tests {
 
         assert!(status.keys().is_empty());
         assert!(!status.topic_statuses()["IBM US Equity"].streams_active);
+    }
+}
+
+#[cfg(test)]
+mod event_cursor_tests {
+    use super::*;
+
+    fn record(status: &SubscriptionStatusHandle, count: usize) {
+        status.update(|next| {
+            for index in 0..count {
+                next.record_subscription_event(
+                    "SyntheticEvent",
+                    Some("SYNTH US Equity".into()),
+                    Some(format!("synthetic {index}")),
+                    SubscriptionEventLevel::Info,
+                );
+            }
+        });
+    }
+
+    fn details(
+        events: std::collections::vec_deque::Iter<'_, SubscriptionEventInfo>,
+    ) -> Vec<String> {
+        events
+            .map(|event| event.detail.clone().unwrap_or_default())
+            .collect()
+    }
+
+    #[test]
+    fn events_since_reads_only_new_events_across_snapshots() {
+        let status = SubscriptionStatusHandle::new(SubscriptionStatusState::default());
+        let cursor = status.load().event_sequence();
+        assert_eq!(cursor, 0);
+        assert_eq!(status.load().events_since(cursor).unwrap().len(), 0);
+
+        record(&status, 3);
+        let snapshot = status.load();
+        assert_eq!(snapshot.event_sequence(), 3);
+        assert_eq!(
+            details(snapshot.events_since(cursor).unwrap()),
+            ["synthetic 0", "synthetic 1", "synthetic 2"]
+        );
+        let cursor = snapshot.event_sequence();
+        drop(snapshot);
+
+        // Nothing new since the last read.
+        assert_eq!(status.load().events_since(cursor).unwrap().len(), 0);
+
+        record(&status, 2);
+        assert_eq!(
+            details(status.load().events_since(cursor).unwrap()),
+            ["synthetic 0", "synthetic 1"]
+        );
+    }
+
+    #[test]
+    fn events_since_reports_events_that_rolled_out_of_history() {
+        let status = SubscriptionStatusHandle::new(SubscriptionStatusState::default());
+        let cursor = status.load().event_sequence();
+
+        // Exactly the retained history is still readable in full.
+        record(&status, SUBSCRIPTION_EVENT_HISTORY_LIMIT);
+        assert_eq!(
+            status.load().events_since(cursor).unwrap().len(),
+            SUBSCRIPTION_EVENT_HISTORY_LIMIT
+        );
+
+        // One more event evicts the oldest unread one.
+        record(&status, 1);
+        let snapshot = status.load();
+        assert_eq!(snapshot.events().len(), SUBSCRIPTION_EVENT_HISTORY_LIMIT);
+        assert!(snapshot.events_since(cursor).is_none());
+        // A cursor one behind the oldest retained event still works.
+        assert_eq!(
+            snapshot.events_since(cursor + 1).unwrap().len(),
+            SUBSCRIPTION_EVENT_HISTORY_LIMIT
+        );
+        // A cursor ahead of this handle's history did not come from it.
+        assert!(
+            snapshot
+                .events_since(snapshot.event_sequence() + 1)
+                .is_none()
+        );
     }
 }

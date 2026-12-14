@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 ### Added
 
 - **BREAKING (Rust): subscription failures keep Bloomberg's structured reason.** `SubscriptionFailureInfo` gains `vendor_reason: Option<Arc<SubscriptionVendorReason>>`, filled for `SubscriptionFailure` and `SubscriptionTerminated` messages that carry a `reason` block. `SubscriptionVendorReason` keeps `source`, `category`, `subcategory`, `code` (`errorCode`, or `code`) and `message` (`description`, or `message`) as the SDK sent them, so callers can branch on `category`/`code` (for example `BAD_SEC` against `NOT_MONITORABLE`) instead of parsing `reason`, which stays the display text. Failures xbbg raises itself (session end, field-error policy) have no vendor reason. Shared feeds pass the block to every consumer of the topic. `SubscriptionFailureInfo` and `SubscriptionVendorReason` are `#[non_exhaustive]`: code that built `SubscriptionFailureInfo` with a struct literal, or matched it without `..`, must change. Bindings are unchanged.
+### Added
+
+- **Rust: read subscription status events incrementally.** `SubscriptionStatusState::event_sequence()` returns a cursor that counts every event recorded on a status handle, including those that have rolled out of the bounded `events()` history (128 entries). `events_since(cursor)` returns the events recorded after a cursor taken from an earlier snapshot, oldest first, or `None` when some of them have already rolled out, so a poller knows it missed events and must resynchronise from the topic, service and session state instead of silently skipping them. Existing accessors are unchanged.
 
 ## [1.9.0] - 2026-12-09
 
