@@ -204,6 +204,10 @@ pub struct SubscriptionState {
     capture_all_fields: bool,
     /// Only mktdata has last-value semantics and suppresses filtered metadata-only rows.
     mktdata_service: bool,
+    /// Service the topic was registered on, matched against `ServiceDown`.
+    service: Option<Arc<str>>,
+    /// A `ServiceDown` for `service` arrived since the last reported activation.
+    activation_fenced: bool,
     /// Optional projected field for Bloomberg mktbar message kind (MarketBarStart/Update/End).
     subscription_data_index: Option<FieldIndex>,
     event_type_index: FieldIndex,
@@ -343,6 +347,8 @@ impl SubscriptionState {
             suppress_closed_warning: false,
             capture_all_fields,
             mktdata_service,
+            service: None,
+            activation_fenced: false,
             subscription_data_index,
             event_type_index,
             event_subtype_index,
@@ -361,7 +367,30 @@ impl SubscriptionState {
 
     /// Set the service for topics that do not include a fully qualified service prefix.
     pub(crate) fn set_service(&mut self, service: &str) {
-        self.mktdata_service = service.trim() == "//blp/mktdata";
+        let service = service.trim();
+        self.mktdata_service = service == "//blp/mktdata";
+        self.service = Some(Arc::from(service));
+    }
+
+    /// Fence this topic when `service` is the one it was registered on. Bloomberg can report
+    /// `ServiceDown` without a per-topic `SubscriptionStreamsDeactivated`, so the activation that
+    /// follows recovery would otherwise look like a repeat of the one already reported.
+    pub(crate) fn fence_activation_on_service_down(&mut self, service: &str) {
+        self.activation_fenced |= self.service.as_deref() == Some(service.trim());
+    }
+
+    /// Whether this `SubscriptionStreamsActivated` is the topic's recovery from a `ServiceDown`:
+    /// the topic is fenced and `service_up` says its service is up again. Only then is the fence
+    /// cleared; an activation during the outage is not a recovery and leaves it in place.
+    pub(crate) fn take_recovery_activation(
+        &mut self,
+        service_up: impl FnOnce(&str) -> bool,
+    ) -> bool {
+        let recovered = self.activation_fenced && self.service.as_deref().is_some_and(service_up);
+        if recovered {
+            self.activation_fenced = false;
+        }
+        recovered
     }
 
     pub(crate) fn enable_all_fields(&mut self) {

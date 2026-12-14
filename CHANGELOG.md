@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+### Fixed
+
+- **Subscriptions report stream recovery after `ServiceDown`.** Bloomberg can send `ServiceDown` for a service without a per-topic `SubscriptionStreamsDeactivated`. The status layer deduplicates repeated `SubscriptionStreamsActivated` notices, so the activation that followed the service's recovery was dropped and a status poller never saw the topic come back. Each topic now remembers the service it was registered on; a `ServiceDown` for that service fences the topic, and its first `SubscriptionStreamsActivated` once that service is up again is recorded as the recovery even though `streams_active` never went false. An activation while the service is still down is not a recovery: it is deduplicated as before (or reported as a reactivation after a `SubscriptionStreamsDeactivated`), and the fence waits for the service. Repeated activations with no outage in between are still deduplicated, and a `ServiceDown` for another service does not fence the topic.
+
 ## [1.9.0] - 2026-12-09
 
 ### Added

@@ -167,6 +167,10 @@ enum StatusMutation {
     StreamsActive {
         key: SlabKey,
         active: bool,
+        /// The topic's first activation once its service is up again after `ServiceDown`: report
+        /// it even when the topic was never marked inactive, since Bloomberg need not send a
+        /// per-topic `SubscriptionStreamsDeactivated` before the service goes down.
+        after_service_down: bool,
         reason: Option<String>,
     },
     FieldExceptions {
@@ -237,6 +241,7 @@ impl StatusMutation {
             Self::StreamsActive {
                 key,
                 active,
+                after_service_down,
                 reason,
             } => {
                 let Some(topic) = status.topic_for_key(key).map(str::to_string) else {
@@ -247,7 +252,9 @@ impl StatusMutation {
                     .get(&topic)
                     .map(|info| info.streams_active);
                 let _ = status.set_topic_streams_active(&topic, active);
-                if (active && previous == Some(false)) || (!active && previous != Some(false)) {
+                if (active && (previous == Some(false) || after_service_down))
+                    || (!active && previous != Some(false))
+                {
                     status.record_subscription_event(
                         if active {
                             "SubscriptionStreamsActivated"
@@ -1036,16 +1043,25 @@ impl SubscriptionWorkerState {
                     }
                 }
                 "SubscriptionStreamsActivated" => {
-                    if self
-                        .subs
-                        .get(key)
-                        .is_some_and(|state| !state.stream.is_closed())
+                    if let Some(state) = self.subs.get_mut(key)
+                        && !state.stream.is_closed()
                     {
-                        self.subs[key].stream.report_stream_availability(true);
+                        state.stream.report_stream_availability(true);
+                        let status = self.status.as_ref();
+                        let after_service_down = state.take_recovery_activation(|service| {
+                            status.is_some_and(|status| {
+                                status
+                                    .load()
+                                    .services()
+                                    .get(service)
+                                    .is_some_and(|info| info.up)
+                            })
+                        });
                         self.last_streams_warn_us.remove(&key);
                         mutations.push(StatusMutation::StreamsActive {
                             key,
                             active: true,
+                            after_service_down,
                             reason: reason.clone(),
                         });
                         xbbg_log::debug!(
@@ -1061,6 +1077,7 @@ impl SubscriptionWorkerState {
                         mutations.push(StatusMutation::StreamsActive {
                             key,
                             active: false,
+                            after_service_down: false,
                             reason: reason.clone(),
                         });
                     }
@@ -1081,6 +1098,7 @@ impl SubscriptionWorkerState {
                 mutations.push(StatusMutation::StreamsActive {
                     key,
                     active: false,
+                    after_service_down: false,
                     reason: None,
                 });
             }
@@ -1333,6 +1351,13 @@ impl SubscriptionWorkerState {
             .get_by_str("serviceName")
             .and_then(|value| value.get_str(0))
             .map(str::to_string);
+        if msg_type == "ServiceDown"
+            && let Some(service) = service.as_deref()
+        {
+            for (_, state) in self.subs.iter_mut() {
+                state.fence_activation_on_service_down(service);
+            }
+        }
         if let Some(status) = &self.status {
             match msg_type {
                 "ServiceDown" => {
