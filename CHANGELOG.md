@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 ### Added
 
 - **Rust: read subscription status events incrementally.** `SubscriptionStatusState::event_sequence()` returns a cursor that counts every event recorded on a status handle, including those that have rolled out of the bounded `events()` history (128 entries). `events_since(cursor)` returns the events recorded after a cursor taken from an earlier snapshot, oldest first, or `None` when some of them have already rolled out, so a poller knows it missed events and must resynchronise from the topic, service and session state instead of silently skipping them. Existing accessors are unchanged.
+### Added
+
+- **Rust (`test-support`): inject subscription status offline.** `xbbg_async::testing::SubscriptionFixture` gains `topic_status(topic, message_type, json)`, which sends `SubscriptionStarted`, `SubscriptionFailure`, `SubscriptionTerminated`, `SubscriptionStreamsActivated` or `SubscriptionStreamsDeactivated` (optionally with a synthetic `reason` block) through the same SDK status dispatch a live session uses; `service_status(topic, message_type, service)`, which sends `ServiceDown`, `ServiceUp` and other service messages on the session carrying a topic; and `unsubscribe_count()`, the number of topics the synthetic sessions have unsubscribed upstream. Applications can now test how they react to failures, outages and recoveries without a Bloomberg session. Unknown topics, released topics and unsupported message types return `ConfigError`.
 
 ## [1.9.0] - 2026-12-09
 

@@ -199,6 +199,57 @@ impl SubscriptionFixture {
         }
     }
 
+    /// Dispatch a subscription status message for `topic` through the production
+    /// SDK status path: `SubscriptionStarted`, `SubscriptionFailure`,
+    /// `SubscriptionTerminated`, `SubscriptionStreamsActivated` or
+    /// `SubscriptionStreamsDeactivated`.
+    ///
+    /// `json` is the message body, for example
+    /// `{"reason":{"category":"BAD_SEC","errorCode":-1,"description":"..."}}`; the
+    /// `reason` block accepts `source`, `category`, `subcategory`, `errorCode`,
+    /// `code`, `description` and `message`. Use synthetic values only.
+    pub fn topic_status(
+        &self,
+        topic: &str,
+        message_type: &str,
+        json: Option<&str>,
+    ) -> Result<(), BlpAsyncError> {
+        let feed = self.lookup_feed(topic)?;
+        let key = feed
+            .upstream_key()
+            .map_err(|_| config_error("synthetic subscription is no longer registered"))?;
+        let session = feed.session.test.as_ref().expect("synthetic session");
+        session.try_topic_status(key, message_type, json, &|| {
+            feed.state.lock().upstream.key() == Some(key)
+        })
+    }
+
+    /// Dispatch a service status message (`ServiceDown`, `ServiceUp`, ...) for
+    /// `service` on the synthetic session carrying `topic`, through the
+    /// production SDK service-status path.
+    pub fn service_status(
+        &self,
+        topic: &str,
+        message_type: &str,
+        service: &str,
+    ) -> Result<(), BlpAsyncError> {
+        let feed = self.lookup_feed(topic)?;
+        let session = feed.session.test.as_ref().expect("synthetic session");
+        session.try_service_event(message_type, service)
+    }
+
+    /// Topics the synthetic sessions have unsubscribed upstream so far, across
+    /// every session this fixture created. Detaching one of several consumers
+    /// of a shared feed does not unsubscribe it; dropping the last one does.
+    pub fn unsubscribe_count(&self) -> usize {
+        self.sessions
+            .sessions
+            .lock()
+            .iter()
+            .map(|session| session.unsubscribes.load(Ordering::Relaxed))
+            .sum()
+    }
+
     /// Terminate every synthetic session through actual SDK session-status dispatch.
     pub fn terminate(&self) {
         let sessions = self.sessions.sessions.lock().clone();
@@ -553,5 +604,87 @@ mod fixture_tests {
             value(&update, "NUMBER"),
             Some(UpdateValue::F64(2.0))
         ));
+    }
+
+    #[tokio::test]
+    async fn public_fixture_injects_topic_and_service_status_and_counts_unsubscribes() {
+        let fixture = SubscriptionFixture::new(EngineConfig::default());
+        let stream = fixture
+            .subscribe(SubscribeRequest {
+                topics: vec!["SYNTH STATUS A".into(), "SYNTH STATUS B".into()],
+                fields: vec!["NUMBER".into()],
+                ..SubscribeRequest::default()
+            })
+            .await
+            .unwrap();
+        let status = stream.status();
+        let count = |message_type: &str| {
+            status
+                .load()
+                .events()
+                .iter()
+                .filter(|event| event.message_type == message_type)
+                .count()
+        };
+
+        fixture
+            .topic_status("SYNTH STATUS A", "SubscriptionStarted", None)
+            .unwrap();
+        fixture
+            .topic_status("SYNTH STATUS A", "SubscriptionStreamsActivated", None)
+            .unwrap();
+        assert_eq!(count("SubscriptionStreamsActivated"), 1);
+        assert!(status.load().topic_statuses()["SYNTH STATUS A"].streams_active);
+
+        fixture
+            .service_status("SYNTH STATUS A", "ServiceDown", "//blp/mktdata")
+            .unwrap();
+        assert!(!status.load().services()["//blp/mktdata"].up);
+        fixture
+            .service_status("SYNTH STATUS A", "ServiceUp", "//blp/mktdata")
+            .unwrap();
+        assert!(status.load().services()["//blp/mktdata"].up);
+
+        fixture
+            .topic_status(
+                "SYNTH STATUS B",
+                "SubscriptionFailure",
+                Some(r#"{"reason":{"category":"BAD_SEC","errorCode":-1,"description":"Synthetic failure"}}"#),
+            )
+            .unwrap();
+        let snapshot = status.load();
+        let failure = &snapshot.failures()[0];
+        assert_eq!(failure.topic, "SYNTH STATUS B");
+        assert_eq!(failure.reason, "Synthetic failure");
+        drop(snapshot);
+
+        // The failed topic no longer holds a worker slot.
+        assert!(matches!(
+            fixture.topic_status("SYNTH STATUS B", "SubscriptionStarted", None),
+            Err(BlpAsyncError::ConfigError { .. })
+        ));
+        // Only subscription status messages are accepted, and service message
+        // names must be plain identifiers.
+        assert!(matches!(
+            fixture.topic_status("SYNTH STATUS A", "ServiceDown", None),
+            Err(BlpAsyncError::ConfigError { .. })
+        ));
+        assert!(matches!(
+            fixture.service_status("SYNTH STATUS A", "Service<Down>", "//blp/mktdata"),
+            Err(BlpAsyncError::ConfigError { .. })
+        ));
+        assert!(matches!(
+            fixture.topic_status("SYNTH UNKNOWN", "SubscriptionStarted", None),
+            Err(BlpAsyncError::ConfigError { .. })
+        ));
+
+        assert_eq!(fixture.unsubscribe_count(), 0);
+        drop(stream);
+        fixture.settle().await;
+        assert_eq!(
+            fixture.unsubscribe_count(),
+            1,
+            "dropping the consumer releases A"
+        );
     }
 }

@@ -9,7 +9,7 @@ pub(in crate::engine) struct TestSubscriptionSession {
     pub(in crate::engine) subscribes: AtomicUsize,
     #[cfg(test)]
     pub(in crate::engine) resubscribes: AtomicUsize,
-    #[cfg(test)]
+    /// Effective upstream unsubscribes (topics the worker actually released).
     pub(in crate::engine) unsubscribes: AtomicUsize,
     #[cfg(test)]
     pub(in crate::engine) fail_resubscribe: Mutex<HashSet<SlabKey>>,
@@ -27,7 +27,6 @@ impl TestSubscriptionSession {
             subscribes: AtomicUsize::new(0),
             #[cfg(test)]
             resubscribes: AtomicUsize::new(0),
-            #[cfg(test)]
             unsubscribes: AtomicUsize::new(0),
             #[cfg(test)]
             fail_resubscribe: Mutex::new(HashSet::new()),
@@ -109,7 +108,6 @@ impl TestSubscriptionSession {
         _status: &SharedSubscriptionStatus,
     ) -> Result<(), BlpAsyncError> {
         let (_, count) = self.shared.build_unsubscribe_list(vec![key]);
-        #[cfg(test)]
         self.unsubscribes.fetch_add(count, Ordering::Relaxed);
         if count != 0 {
             self.status(key, "SubscriptionTerminated");
@@ -430,22 +428,112 @@ impl TestSubscriptionSession {
 
     #[cfg(test)]
     pub(in crate::engine) fn service_event_for(&self, message_type: &str, service: &str) {
+        self.try_service_event(message_type, service)
+            .expect("valid synthetic service event");
+    }
+
+    /// Dispatch a service status message (`ServiceDown`, `ServiceUp`, ...) naming `service`.
+    pub(in crate::engine) fn try_service_event(
+        &self,
+        message_type: &str,
+        service: &str,
+    ) -> Result<(), BlpAsyncError> {
+        Self::check_message_type(message_type)?;
         let schema = format!(
             r#"<ServiceDefinition name="xbbg.test" version="1.0.0.0">
         <service name="//xbbg/test" version="1.0.0.0"><event name="{message_type}" eventType="Status"/></service>
         <schema><sequenceType name="Status"><element name="serviceName" type="String"/></sequenceType></schema>
         </ServiceDefinition>"#
         );
-        let event = xbbg_core::test_support::TestEvent::with_schema(
+        let event = xbbg_core::test_support::TestEvent::try_with_schema(
             &schema,
             EventType::ServiceStatus,
             message_type,
             &[],
-            |formatter| formatter.json(&serde_json::json!({"serviceName": service}).to_string()),
-        );
+            |formatter| {
+                formatter.try_json(&serde_json::json!({"serviceName": service}).to_string())
+            },
+        )?;
         self.shared
             .state
             .lock()
             .dispatch_event(event.event(), &self.shared);
+        Ok(())
+    }
+
+    /// Dispatch a subscription status message (`SubscriptionStarted`, `SubscriptionFailure`,
+    /// `SubscriptionTerminated`, `SubscriptionStreamsActivated` or
+    /// `SubscriptionStreamsDeactivated`) to the worker slot `key`, with an optional JSON body
+    /// for the `reason` block in the shape the SDK sends.
+    ///
+    /// Like [`Self::publish_json`], `registered` is checked under the worker lock so a slot
+    /// that has been reused by another feed is rejected.
+    pub(in crate::engine) fn try_topic_status(
+        &self,
+        key: SlabKey,
+        message_type: &str,
+        json: Option<&str>,
+        registered: &dyn Fn() -> bool,
+    ) -> Result<(), BlpAsyncError> {
+        const STATUS_TYPES: [&str; 5] = [
+            "SubscriptionStarted",
+            "SubscriptionFailure",
+            "SubscriptionTerminated",
+            "SubscriptionStreamsActivated",
+            "SubscriptionStreamsDeactivated",
+        ];
+        if !STATUS_TYPES.contains(&message_type) {
+            return Err(BlpAsyncError::ConfigError {
+                detail: format!(
+                    "synthetic topic status must be one of {}",
+                    STATUS_TYPES.join(", ")
+                ),
+            });
+        }
+        let schema = r#"<ServiceDefinition name="xbbg.test" version="1.0.0.0">
+        <service name="//xbbg/test" version="1.0.0.0">
+            <event name="SubscriptionStarted" eventType="Status"/>
+            <event name="SubscriptionFailure" eventType="Status"/>
+            <event name="SubscriptionTerminated" eventType="Status"/>
+            <event name="SubscriptionStreamsActivated" eventType="Status"/>
+            <event name="SubscriptionStreamsDeactivated" eventType="Status"/>
+        </service><schema>
+            <sequenceType name="Status"><element name="reason" type="Reason" minOccurs="0"/></sequenceType>
+            <sequenceType name="Reason">
+                <element name="source" type="String" minOccurs="0"/>
+                <element name="category" type="String" minOccurs="0"/>
+                <element name="subcategory" type="String" minOccurs="0"/>
+                <element name="errorCode" type="Int32" minOccurs="0"/>
+                <element name="code" type="Int32" minOccurs="0"/>
+                <element name="description" type="String" minOccurs="0"/>
+                <element name="message" type="String" minOccurs="0"/>
+            </sequenceType>
+        </schema></ServiceDefinition>"#;
+        let event = xbbg_core::test_support::TestEvent::try_with_schema(
+            schema,
+            EventType::SubscriptionStatus,
+            message_type,
+            &[Self::cid(key)],
+            |formatter| match json {
+                Some(json) => formatter.try_json(json),
+                None => Ok(()),
+            },
+        )?;
+        let mut worker = self.shared.state.lock();
+        if !registered() {
+            return Err(Self::unregistered());
+        }
+        worker.dispatch_event(event.event(), &self.shared);
+        Ok(())
+    }
+
+    /// Service status message names go into the synthetic schema verbatim.
+    fn check_message_type(message_type: &str) -> Result<(), BlpAsyncError> {
+        if message_type.is_empty() || !message_type.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err(BlpAsyncError::ConfigError {
+                detail: "synthetic message types must be ASCII letters and digits".into(),
+            });
+        }
+        Ok(())
     }
 }
