@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 - **BREAKING (Rust): Arrow 60.** The Rust crates move from Arrow 59 to Arrow 60 (floor 60.2.0; 60.1.0 is the patched floor for RUSTSEC-2026-0442 on this major), the major DuckDB and `pyo3-arrow` 0.21 use. `RecordBatch`, `Schema` and the other Arrow types in `xbbg_core`, `xbbg-async`, `xbbg-recipes` and `xbbg-arrow` signatures are Arrow 60 types, so a Rust application must use Arrow 60 too. Schema metadata is now `arrow_schema::Metadata` rather than `HashMap<String, String>`; `xbbg_async::diagnostics::ResultDiagnostics::into_schema_metadata` still returns a `HashMap`. No `xbbg.*` metadata key, encoding or column type changed.
 - **Python binding on pyo3 0.30.** The extension moves to pyo3 0.30, `pyo3-arrow` 0.21 and `pyo3-async-runtimes` 0.30. Arrow data still crosses into Python through the Arrow C data interface, so `pyarrow`, polars and pandas results are unchanged.
+### Fixed
+
+- **Subscriptions report stream recovery after `ServiceDown`.** Bloomberg can send `ServiceDown` for a service without a per-topic `SubscriptionStreamsDeactivated`. The status layer deduplicates repeated `SubscriptionStreamsActivated` notices, so the activation that followed the service's recovery was dropped and a status poller never saw the topic come back. Each topic now remembers the service it was registered on; a `ServiceDown` for that service fences the topic, and its first `SubscriptionStreamsActivated` once that service is up again is recorded as the recovery even though `streams_active` never went false. An activation while the service is still down is not a recovery: it is deduplicated as before (or reported as a reactivation after a `SubscriptionStreamsDeactivated`), and the fence waits for the service. Repeated activations with no outage in between are still deduplicated, and a `ServiceDown` for another service does not fence the topic.
 
 ## [1.9.0] - 2026-12-09
 
