@@ -313,6 +313,9 @@ impl<'de> Deserialize<'de> for Operation {
 pub enum ExtractorType {
     /// BQL: Bloomberg Query Language responses.
     Bql,
+    /// BEQS: one row per screened security, with a column per screen column. Only for
+    /// `BeqsRequest`; the default for BEQS stays [`ExtractorType::Generic`].
+    Beqs,
     /// BSRCH: Bloomberg Search responses.
     Bsrch,
     /// Bulk data extractor: [ticker, field, row_idx, col1, col2, ...]
@@ -336,6 +339,7 @@ impl ExtractorType {
     /// Parse extractor type from string (from Python).
     pub fn parse(s: &str) -> Option<Self> {
         match s {
+            "beqs" => Some(Self::Beqs),
             "bql" => Some(Self::Bql),
             "bsrch" => Some(Self::Bsrch),
             "bulk" => Some(Self::BulkData),
