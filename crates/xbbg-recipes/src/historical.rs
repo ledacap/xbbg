@@ -1192,7 +1192,7 @@ pub async fn recipe_turnover(
     let numeric_long = direct
         .column_by_name("value")
         .is_some_and(|column| column.data_type().is_numeric());
-    let mut metadata = direct.schema().metadata().clone();
+    let mut metadata: HashMap<String, String> = direct.schema().metadata().into();
     let mut request_ids = BloombergRequestIds::default();
     request_ids.collect(&direct);
     let result: Result<_> = async {
@@ -1204,7 +1204,7 @@ pub async fn recipe_turnover(
             let fallback = engine.request(params).await?;
             request_ids.collect(&fallback);
             append_turnover_fallback(&mut rows, &missing, &fallback, key)?;
-            merge_turnover_metadata(&mut metadata, fallback.schema().metadata())?;
+            merge_turnover_metadata(&mut metadata, &fallback.schema().metadata().into())?;
         }
         build_turnover_batch(rows, metadata, key)
     }

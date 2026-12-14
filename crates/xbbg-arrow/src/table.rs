@@ -523,7 +523,7 @@ fn table_schema(batches: &[RecordBatch]) -> Result<SchemaRef> {
     let mut metadata = schema.metadata().clone();
     if has_misses {
         metadata.insert(
-            TYPE_MISSES_METADATA_KEY.into(),
+            TYPE_MISSES_METADATA_KEY,
             serde_json::to_string(&misses).map_err(|_| {
                 arrow_schema::ArrowError::ParseError(
                     "cannot encode conversion-miss metadata".into(),
@@ -536,12 +536,12 @@ fn table_schema(batches: &[RecordBatch]) -> Result<SchemaRef> {
         metadata.remove(BLOOMBERG_REQUEST_IDS_METADATA_KEY);
         if request_ids.len() == 1 {
             metadata.insert(
-                BLOOMBERG_REQUEST_ID_METADATA_KEY.into(),
+                BLOOMBERG_REQUEST_ID_METADATA_KEY,
                 request_ids.into_iter().next().expect("one ID"),
             );
         } else {
             metadata.insert(
-                BLOOMBERG_REQUEST_IDS_METADATA_KEY.into(),
+                BLOOMBERG_REQUEST_IDS_METADATA_KEY,
                 serde_json::to_string(&request_ids).expect("string identifiers serialize"),
             );
         }
@@ -653,10 +653,10 @@ mod tests {
     use super::*;
 
     fn diagnostic_batch(count: Option<u64>) -> RecordBatch {
-        let mut metadata = HashMap::from([("source".into(), "synthetic".into())]);
+        let mut metadata = arrow_schema::Metadata::from([("source", "synthetic")]);
         if let Some(count) = count {
             metadata.insert(
-                TYPE_MISSES_METADATA_KEY.into(),
+                TYPE_MISSES_METADATA_KEY,
                 serde_json::json!({"SYNTHETIC_FIELD": count}).to_string(),
             );
         }
@@ -673,10 +673,9 @@ mod tests {
     #[test]
     fn native_table_composition_preserves_distinct_sdk_ids() {
         let mut first = diagnostic_batch(None);
-        first.schema_metadata_mut().insert(
-            BLOOMBERG_REQUEST_ID_METADATA_KEY.into(),
-            "sdk-synthetic-z".into(),
-        );
+        first
+            .schema_metadata_mut()
+            .insert(BLOOMBERG_REQUEST_ID_METADATA_KEY, "sdk-synthetic-z");
         let first_schema = first.schema();
         let first = TableData::try_new(vec![first]).unwrap();
         assert!(
@@ -684,10 +683,9 @@ mod tests {
             "single ID reuses the schema"
         );
         let mut second = diagnostic_batch(None);
-        second.schema_metadata_mut().insert(
-            BLOOMBERG_REQUEST_ID_METADATA_KEY.into(),
-            "sdk-synthetic-a".into(),
-        );
+        second
+            .schema_metadata_mut()
+            .insert(BLOOMBERG_REQUEST_ID_METADATA_KEY, "sdk-synthetic-a");
         let second = TableData::try_new(vec![second]).unwrap();
         let combined = TableData::concat_tables(&[first.clone(), second]).unwrap();
         assert!(
@@ -713,7 +711,7 @@ mod tests {
         let mut malformed = diagnostic_batch(None);
         malformed
             .schema_metadata_mut()
-            .insert(BLOOMBERG_REQUEST_IDS_METADATA_KEY.into(), "[1]".into());
+            .insert(BLOOMBERG_REQUEST_IDS_METADATA_KEY, "[1]");
         assert!(TableData::try_new(vec![malformed]).is_err());
     }
 
@@ -740,7 +738,7 @@ mod tests {
         let mut incompatible = diagnostic_batch(Some(1));
         incompatible
             .schema_metadata_mut()
-            .insert("source".into(), "different".into());
+            .insert("source", "different");
         assert!(TableData::try_new(vec![diagnostic_batch(Some(1)), incompatible]).is_err());
     }
 
@@ -754,7 +752,7 @@ mod tests {
             let mut batch = diagnostic_batch(None);
             batch
                 .schema_metadata_mut()
-                .insert(TYPE_MISSES_METADATA_KEY.into(), raw.into());
+                .insert(TYPE_MISSES_METADATA_KEY, raw);
             assert!(TableData::try_new(vec![batch]).is_err());
         }
         assert!(

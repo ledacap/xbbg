@@ -11,7 +11,7 @@ use arrow_array::builder::{
     BooleanBuilder, Date32Builder, Float64Builder, Int64Builder, StringBuilder,
     Time64MicrosecondBuilder, TimestampMicrosecondBuilder,
 };
-use arrow_schema::{Field, Schema, SchemaRef};
+use arrow_schema::{Field, Metadata, Schema, SchemaRef};
 use xbbg_core::{BlpError, DataType as BlpDataType, Element, Message, Name, Value};
 
 use crate::engine::delayed::{EXCHANGE_DELAY, IS_DELAYED_STREAM, parse_exchange_delay_minutes};
@@ -103,21 +103,18 @@ impl BloombergRequestIds {
         batch
     }
 
-    fn attach_metadata(self, metadata: &mut HashMap<String, String>) {
+    fn attach_metadata(self, metadata: &mut Metadata) {
         if self.is_empty() {
             return;
         }
         metadata.remove(METADATA_KEY_BLOOMBERG_REQUEST_ID);
         metadata.remove(METADATA_KEY_BLOOMBERG_REQUEST_IDS);
         if self.ids.len() == 1 {
-            metadata.insert(
-                METADATA_KEY_BLOOMBERG_REQUEST_ID.into(),
-                self.ids[0].to_string(),
-            );
+            metadata.insert(METADATA_KEY_BLOOMBERG_REQUEST_ID, self.ids[0].to_string());
         } else {
             let ids: Vec<&str> = self.ids.iter().map(AsRef::as_ref).collect();
             metadata.insert(
-                METADATA_KEY_BLOOMBERG_REQUEST_IDS.into(),
+                METADATA_KEY_BLOOMBERG_REQUEST_IDS,
                 serde_json::to_string(&ids).expect("string identifiers serialize"),
             );
         }
@@ -299,7 +296,7 @@ impl ResponseMetadata {
     pub(crate) fn attach_bloomberg_request_id(mut batch: RecordBatch, id: &str) -> RecordBatch {
         batch
             .schema_metadata_mut()
-            .insert(METADATA_KEY_BLOOMBERG_REQUEST_ID.into(), id.to_owned());
+            .insert(METADATA_KEY_BLOOMBERG_REQUEST_ID, id);
         batch
     }
 
@@ -551,7 +548,7 @@ impl ResponseMetadata {
         );
         if !self.field_exceptions.is_empty() {
             metadata.insert(
-                METADATA_KEY_FIELD_EXCEPTIONS.into(),
+                METADATA_KEY_FIELD_EXCEPTIONS,
                 self.field_exceptions
                     .to_json()
                     .expect("field-exception strings and indices serialize"),
@@ -564,7 +561,7 @@ impl ResponseMetadata {
     }
 
     fn insert_json<T: serde::Serialize>(
-        metadata: &mut HashMap<String, String>,
+        metadata: &mut Metadata,
         key: &str,
         value: &BTreeMap<String, T>,
     ) {
@@ -573,7 +570,7 @@ impl ResponseMetadata {
         }
         match serde_json::to_string(value) {
             Ok(json) => {
-                metadata.insert(key.to_string(), json);
+                metadata.insert(key, json);
             }
             Err(err) => {
                 xbbg_log::warn!(key = key, error = %err, "failed to serialize response metadata");
@@ -2119,7 +2116,7 @@ mod tests {
         let mut output = second;
         output
             .schema_metadata_mut()
-            .insert("synthetic.source".into(), "preserved".into());
+            .insert("synthetic.source", "preserved");
         let output = ids.attach(output);
         assert_eq!(
             output.schema_ref().metadata()["synthetic.source"],

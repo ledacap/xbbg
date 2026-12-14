@@ -30,7 +30,7 @@ use crate::teardown::EngineOwner;
 
 /// Result of a Bloomberg entitlement check.
 #[cfg_attr(feature = "stub-gen", gen_stub_pyclass)]
-#[pyclass(module = "xbbg._core", frozen, skip_from_py_object)]
+#[pyclass(module = "xbbg._core", frozen)]
 #[derive(Clone)]
 pub(crate) struct EntitlementReport {
     #[pyo3(get)]
