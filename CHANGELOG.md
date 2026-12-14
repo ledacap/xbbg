@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 ### Added
 
 - **BREAKING (Rust): equity screens as one row per security (opt-in `beqs` extractor).** A `BeqsRequest` with `extractor: "beqs"` (`ExtractorType::Beqs`) returns the key column (`ticker`, or `security` under that key-column setting) followed by one column per screen column, typed from its values, instead of the generic `path`/`type`/`value_str`/`value_num` table. Each `securityData` entry of every partial response is one row, so securities are no longer split by indices that restart in each message, and a security whose screen columns are all empty is a row of nulls rather than missing. `securityError`, `fieldExceptions` and `eidData` go to the same `xbbg.*` metadata as reference data; a refused security has a row only with `include_security_errors`. Array or nested screen values, and values that do not fit their column's type, are null and counted in `xbbg.type_misses`. A `responseError` or a malformed `securityData` fails the request. The default for BEQS is still the generic table in every binding; bindings that pass the extractor as a string can opt in with `"beqs"`. `ExtractorType` is not `#[non_exhaustive]`, so matches on it need the new variant.
+### Fixed
+
+- **Windows: cache files are saved while a scanner holds them.** Antivirus real-time scanning and the search indexer briefly open newly written files, and replacing the field-type, exchange or schema cache file a few milliseconds after the previous save then failed with `Access is denied` or `The process cannot access the file because it is being used by another process`. The replacement now retries those two errors for up to about 0.4 s; any other error, or a destination that is a directory, still fails at once, and a failed save still leaves the previous file intact.
 
 ## [1.9.0] - 2026-12-09
 
