@@ -4152,3 +4152,82 @@ async fn first_sdk_deactivation_without_prior_activation_marks_state_not_polling
     let late_resumed = late.next_delivery(1).await.unwrap().commit().unwrap();
     assert!(state_flag(&late_resumed.data, "live", 0));
 }
+
+#[tokio::test]
+async fn activation_after_service_down_is_reported_without_a_deactivation() {
+    let (hub, _) = hub();
+    let handle = hub
+        .subscribe(request(&["SYNTH SVC US Equity"], &["BID"]))
+        .await
+        .unwrap();
+    let (session, key) = test_feed(&hub, "SYNTH SVC US Equity");
+    let activations = || {
+        handle
+            .status()
+            .load()
+            .events()
+            .iter()
+            .filter(|event| event.message_type == "SubscriptionStreamsActivated")
+            .count()
+    };
+    session.status(key, "SubscriptionStarted");
+    session.status(key, "SubscriptionStreamsActivated");
+    assert_eq!(activations(), 1);
+
+    // A repeated activation with no outage in between is still deduplicated.
+    session.status(key, "SubscriptionStreamsActivated");
+    assert_eq!(activations(), 1);
+
+    // ServiceDown for another service does not fence this topic.
+    session.service_event_for("ServiceDown", "//blp/synthetic-other");
+    session.status(key, "SubscriptionStreamsActivated");
+    assert_eq!(activations(), 1);
+
+    // Bloomberg sends ServiceDown with no per-topic StreamsDeactivated, then
+    // the service recovers and the topic's streams are activated again.
+    session.service_event("ServiceDown");
+    session.service_event("ServiceUp");
+    session.status(key, "SubscriptionStreamsActivated");
+    assert_eq!(
+        activations(),
+        2,
+        "recovery after ServiceDown must be reported"
+    );
+    assert!(handle.status().load().topic_statuses()["SYNTH SVC US Equity"].streams_active);
+
+    // The fence is spent: the next repeat is deduplicated again.
+    session.status(key, "SubscriptionStreamsActivated");
+    assert_eq!(activations(), 2);
+
+    // An activation while the service is still down is not the recovery: it is deduplicated,
+    // and the fence waits for the first activation once the service is up again.
+    session.service_event("ServiceDown");
+    session.status(key, "SubscriptionStreamsActivated");
+    assert_eq!(activations(), 2, "no recovery while the service is down");
+    session.service_event("ServiceUp");
+    session.status(key, "SubscriptionStreamsActivated");
+    assert_eq!(
+        activations(),
+        3,
+        "the activation after ServiceUp is the recovery"
+    );
+
+    // A topic that flaps during the outage reports the flap, then its recovery after ServiceUp.
+    session.service_event("ServiceDown");
+    session.status(key, "SubscriptionStreamsDeactivated");
+    session.status(key, "SubscriptionStreamsActivated");
+    assert_eq!(
+        activations(),
+        4,
+        "a reactivation after a deactivation is always reported"
+    );
+    session.service_event("ServiceUp");
+    session.status(key, "SubscriptionStreamsActivated");
+    assert_eq!(
+        activations(),
+        5,
+        "the recovery is still reported after ServiceUp"
+    );
+    session.status(key, "SubscriptionStreamsActivated");
+    assert_eq!(activations(), 5);
+}
