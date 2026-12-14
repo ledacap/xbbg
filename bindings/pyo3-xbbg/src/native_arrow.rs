@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 use std::str::FromStr;
 use std::sync::Arc;
 
+use arrow_array::ArrayIterator;
 use arrow_array::builder::StringBuilder;
 use arrow_array::{
     Array, ArrayRef, BinaryArray, BinaryViewArray, BooleanArray, Date32Array, Date64Array,
@@ -15,7 +16,7 @@ use arrow_array::{
     TimestampMicrosecondArray, TimestampMillisecondArray, TimestampNanosecondArray,
     TimestampSecondArray, UInt8Array, UInt16Array, UInt32Array, UInt64Array,
 };
-use arrow_schema::{ArrowError, DataType, Field, FieldRef, Schema, SchemaRef, TimeUnit};
+use arrow_schema::{ArrowError, DataType, Field, FieldRef, Metadata, Schema, SchemaRef, TimeUnit};
 use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Offset, Timelike};
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::{
@@ -30,9 +31,7 @@ use pyo3::types::{
     PyAny, PyBool, PyBytes, PyCapsule, PyDate, PyDateTime, PyDelta, PyDict, PyFloat, PyInt,
     PyIterator, PyList, PyMapping, PyString, PyTime, PyTuple, PyType, PyTzInfo,
 };
-use pyo3_arrow::ffi::{
-    ArrayIterator, to_array_pycapsules, to_schema_pycapsule, to_stream_pycapsule,
-};
+use pyo3_arrow::ffi::{to_array_pycapsules, to_schema_pycapsule, to_stream_pycapsule};
 use pyo3_arrow::{PyChunkedArray, PyRecordBatch, PyTable};
 #[cfg(feature = "stub-gen")]
 use pyo3_stub_gen::derive::*;
@@ -110,11 +109,7 @@ fn serde_json_value_to_py(py: Python<'_>, value: &serde_json::Value) -> PyResult
 /// to outweigh the reattach cost.
 const DETACHED_METADATA_PARSE_MIN_BYTES: usize = 64 * 1024;
 
-fn parse_metadata_json(
-    py: Python<'_>,
-    metadata: &HashMap<String, String>,
-    key: &str,
-) -> PyResult<Py<PyAny>> {
+fn parse_metadata_json(py: Python<'_>, metadata: &Metadata, key: &str) -> PyResult<Py<PyAny>> {
     let Some(raw) = metadata.get(key) else {
         return Ok(py.None());
     };
@@ -128,7 +123,7 @@ fn parse_metadata_json(
     serde_json_value_to_py(py, &value)
 }
 
-fn metadata_sizes(metadata: &HashMap<String, String>) -> HashMap<String, usize> {
+fn metadata_sizes(metadata: &Metadata) -> HashMap<String, usize> {
     metadata
         .iter()
         .map(|(key, value)| (key.clone(), value.len()))
@@ -136,7 +131,7 @@ fn metadata_sizes(metadata: &HashMap<String, String>) -> HashMap<String, usize> 
 }
 
 fn metadata_value<'a>(
-    metadata: &'a HashMap<String, String>,
+    metadata: &'a Metadata,
     key: &str,
     max_bytes: Option<usize>,
 ) -> Option<&'a str> {
@@ -180,10 +175,7 @@ fn _decode_field_exceptions(py: Python<'_>, raw: &str) -> PyResult<Py<PyAny>> {
     Ok(securities.into_any().unbind())
 }
 
-fn parse_field_exceptions_metadata(
-    py: Python<'_>,
-    metadata: &HashMap<String, String>,
-) -> PyResult<Py<PyAny>> {
+fn parse_field_exceptions_metadata(py: Python<'_>, metadata: &Metadata) -> PyResult<Py<PyAny>> {
     match metadata.get(METADATA_KEY_FIELD_EXCEPTIONS) {
         Some(raw) => _decode_field_exceptions(py, raw),
         None => Ok(py.None()),
@@ -1215,7 +1207,7 @@ pub(crate) fn historical_presentation(
 }
 
 #[cfg_attr(feature = "stub-gen", gen_stub_pyclass)]
-#[pyclass(module = "xbbg._core", frozen, skip_from_py_object)]
+#[pyclass(module = "xbbg._core", frozen)]
 #[derive(Clone)]
 pub(crate) struct ArrowField {
     field: FieldRef,
@@ -1250,7 +1242,7 @@ impl ArrowField {
 }
 
 #[cfg_attr(feature = "stub-gen", gen_stub_pyclass)]
-#[pyclass(module = "xbbg._core", frozen, skip_from_py_object)]
+#[pyclass(module = "xbbg._core", frozen)]
 #[derive(Clone)]
 pub(crate) struct ArrowSchema {
     schema: SchemaRef,
@@ -1291,7 +1283,7 @@ impl ArrowSchema {
 }
 
 #[cfg_attr(feature = "stub-gen", gen_stub_pyclass)]
-#[pyclass(module = "xbbg._core", frozen, skip_from_py_object)]
+#[pyclass(module = "xbbg._core", frozen)]
 #[derive(Clone)]
 pub(crate) struct ArrowColumn {
     data: ColumnData,
@@ -1414,7 +1406,7 @@ impl ArrowColumn {
 }
 
 #[cfg_attr(feature = "stub-gen", gen_stub_pyclass)]
-#[pyclass(module = "xbbg._core", frozen, skip_from_py_object)]
+#[pyclass(module = "xbbg._core", frozen)]
 #[derive(Clone)]
 pub(crate) struct ArrowRecordBatch {
     batch: RecordBatch,
@@ -1500,7 +1492,7 @@ impl ArrowRecordBatch {
 
     #[getter]
     fn metadata(&self) -> HashMap<String, String> {
-        self.batch.schema_ref().metadata().clone()
+        self.batch.schema_ref().metadata().into()
     }
 
     /// UTF-8 byte length of each schema-metadata value, without copying values.
@@ -1628,7 +1620,7 @@ impl ArrowRecordBatch {
 }
 
 #[cfg_attr(feature = "stub-gen", gen_stub_pyclass)]
-#[pyclass(module = "xbbg._core", frozen, skip_from_py_object)]
+#[pyclass(module = "xbbg._core", frozen)]
 #[derive(Clone)]
 pub(crate) struct ArrowTable {
     data: TableData,
@@ -1786,7 +1778,7 @@ impl ArrowTable {
 
     #[getter]
     fn metadata(&self) -> HashMap<String, String> {
-        self.data.schema.metadata().clone()
+        self.data.schema.metadata().into()
     }
 
     /// UTF-8 byte length of each schema-metadata value, without copying values.

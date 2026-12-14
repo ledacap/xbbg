@@ -47,8 +47,9 @@
 //! the decoding error, so a host can raise it when the member is read rather
 //! than failing the whole result.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
+use arrow::datatypes::Metadata;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use xbbg_async::diagnostics::{
@@ -116,7 +117,7 @@ impl DecodedMetadata {
 }
 
 /// Decode every known `xbbg.*` key; unknown keys are ignored.
-pub fn decode(metadata: &HashMap<String, String>) -> DecodedMetadata {
+pub fn decode(metadata: &Metadata) -> DecodedMetadata {
     let bloomberg_request_id = metadata.get(METADATA_KEY_BLOOMBERG_REQUEST_ID).cloned();
     let bloomberg_request_ids = match &bloomberg_request_id {
         Some(id) => Some(vec![id.clone()]),
@@ -157,11 +158,7 @@ pub fn decode(metadata: &HashMap<String, String>) -> DecodedMetadata {
 }
 
 /// Parse `key` as JSON and map it, treating any failure as absent.
-fn lenient<T>(
-    metadata: &HashMap<String, String>,
-    key: &str,
-    map: impl FnOnce(&Value) -> Option<T>,
-) -> Option<T> {
+fn lenient<T>(metadata: &Metadata, key: &str, map: impl FnOnce(&Value) -> Option<T>) -> Option<T> {
     let value: Value = serde_json::from_str(metadata.get(key)?).ok()?;
     map(&value)
 }
@@ -224,7 +221,7 @@ fn security_error(value: &Value) -> Option<SecurityError> {
 }
 
 fn field_exceptions(
-    metadata: &HashMap<String, String>,
+    metadata: &Metadata,
 ) -> Option<Result<BTreeMap<String, Vec<FieldExceptionMeta>>, String>> {
     let raw = metadata.get(METADATA_KEY_FIELD_EXCEPTIONS)?;
     let invalid =
@@ -238,9 +235,7 @@ fn field_exceptions(
     })
 }
 
-fn field_errors(
-    metadata: &HashMap<String, String>,
-) -> Option<Result<BTreeMap<String, FieldErrorMeta>, String>> {
+fn field_errors(metadata: &Metadata) -> Option<Result<BTreeMap<String, FieldErrorMeta>, String>> {
     let raw = metadata.get(METADATA_KEY_FIELD_ERRORS)?;
     let invalid = |detail: &str| format!("Invalid {METADATA_KEY_FIELD_ERRORS} metadata: {detail}");
     Some(match serde_json::from_str::<Value>(raw) {
@@ -255,7 +250,7 @@ mod tests {
 
     use super::*;
 
-    fn metadata(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+    fn metadata(pairs: &[(&str, &str)]) -> Metadata {
         pairs
             .iter()
             .map(|(key, value)| (key.to_string(), value.to_string()))
@@ -268,7 +263,7 @@ mod tests {
 
     #[test]
     fn absent_keys_decode_to_an_empty_object() {
-        assert_eq!(decode(&HashMap::new()), DecodedMetadata::default());
+        assert_eq!(decode(&Metadata::default()), DecodedMetadata::default());
         assert_eq!(decoded_json(&[("unrelated", "x")]), json!({}));
     }
 

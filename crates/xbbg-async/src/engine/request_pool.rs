@@ -1003,7 +1003,7 @@ mod tests {
             .unwrap();
             batch
                 .schema_metadata_mut()
-                .insert(METADATA_KEY_TYPE_MISSES.into(), misses);
+                .insert(METADATA_KEY_TYPE_MISSES, misses);
             batch
         };
         let sources = [

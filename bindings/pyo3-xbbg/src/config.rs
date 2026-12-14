@@ -68,7 +68,7 @@ impl pyo3_stub_gen::PyStubType for PyTlsMaterial {
 /// The defaults are derived from `EngineConfig::default()` in xbbg-async, so they
 /// stay in sync automatically.
 #[cfg_attr(feature = "stub-gen", gen_stub_pyclass)]
-#[pyclass(skip_from_py_object)]
+#[pyclass]
 #[derive(Clone)]
 pub struct PyEngineConfig {
     /// Bloomberg server host (default: "localhost")
