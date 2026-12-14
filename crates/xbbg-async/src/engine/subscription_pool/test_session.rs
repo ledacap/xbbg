@@ -271,36 +271,8 @@ impl TestSubscriptionSession {
     /// every status message an optional `reason` block in the shape the SDK sends.
     #[cfg(test)]
     pub(in crate::engine) fn status_json(&self, key: SlabKey, message_type: &str, json: &str) {
-        let schema = r#"<ServiceDefinition name="xbbg.test" version="1.0.0.0">
-        <service name="//xbbg/test" version="1.0.0.0">
-            <event name="SubscriptionStarted" eventType="Status"/>
-            <event name="SubscriptionFailure" eventType="Status"/>
-            <event name="SubscriptionTerminated" eventType="Status"/>
-            <event name="SubscriptionStreamsActivated" eventType="Status"/>
-            <event name="SubscriptionStreamsDeactivated" eventType="Status"/>
-        </service><schema>
-            <sequenceType name="Status"><element name="reason" type="Reason" minOccurs="0"/></sequenceType>
-            <sequenceType name="Reason">
-                <element name="source" type="String" minOccurs="0"/>
-                <element name="category" type="String" minOccurs="0"/>
-                <element name="subcategory" type="String" minOccurs="0"/>
-                <element name="errorCode" type="Int32" minOccurs="0"/>
-                <element name="code" type="Int32" minOccurs="0"/>
-                <element name="description" type="String" minOccurs="0"/>
-                <element name="message" type="String" minOccurs="0"/>
-            </sequenceType>
-        </schema></ServiceDefinition>"#;
-        let event = xbbg_core::test_support::TestEvent::with_schema(
-            schema,
-            EventType::SubscriptionStatus,
-            message_type,
-            &[Self::cid(key)],
-            |formatter| formatter.json(json),
-        );
-        self.shared
-            .state
-            .lock()
-            .dispatch_event(event.event(), &self.shared);
+        self.try_topic_status(key, message_type, Some(json), &|| true)
+            .expect("valid synthetic status message");
     }
 
     pub(in crate::engine) fn status(&self, key: SlabKey, message_type: &str) {

@@ -656,6 +656,12 @@ mod fixture_tests {
         let failure = &snapshot.failures()[0];
         assert_eq!(failure.topic, "SYNTH STATUS B");
         assert_eq!(failure.reason, "Synthetic failure");
+        let raw = failure
+            .vendor_reason
+            .as_deref()
+            .expect("the injected reason block");
+        assert_eq!(raw.category.as_deref(), Some("BAD_SEC"));
+        assert_eq!(raw.code, Some(-1));
         drop(snapshot);
 
         // The failed topic no longer holds a worker slot.
