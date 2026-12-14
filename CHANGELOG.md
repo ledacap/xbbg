@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+### Fixed
+
+- **Windows: cache files are saved while a scanner holds them.** Antivirus real-time scanning and the search indexer briefly open newly written files, and replacing the field-type, exchange or schema cache file a few milliseconds after the previous save then failed with `Access is denied` or `The process cannot access the file because it is being used by another process`. The replacement now retries those two errors for up to about 0.4 s; any other error, or a destination that is a directory, still fails at once, and a failed save still leaves the previous file intact.
+
 ## [1.9.0] - 2026-12-09
 
 ### Added
