@@ -1,5 +1,6 @@
 //! Request and subscription state types with Arrow builders.
 
+mod beqs;
 mod bql;
 mod bsrch;
 mod bulkdata;
@@ -20,6 +21,7 @@ mod update_arrow;
 mod value_utils;
 
 pub(crate) use super::shared_subscriptions::state_delivery::StateDeliveryReceipt;
+pub use beqs::BeqsState;
 pub use bql::BqlState;
 pub use bsrch::BsrchState;
 pub use bulkdata::BulkDataState;

@@ -57,7 +57,7 @@ use super::session_lifecycle::{
     SessionPool, StartupLatch, connection_server, start_concurrently,
 };
 use super::state::{
-    BqlState, BsrchState, BulkDataState, FieldInfoState, GenericState, HistDataState,
+    BeqsState, BqlState, BsrchState, BulkDataState, FieldInfoState, GenericState, HistDataState,
     HistDataStreamState, IntradayBarState, IntradayBarStreamState, IntradayTickState,
     IntradayTickStreamState, RefDataState,
 };
@@ -148,6 +148,7 @@ pub enum UnifiedRequestState {
     BulkData(BulkDataState),
     HistDataStream(HistDataStreamState),
     Generic(GenericState),
+    Beqs(BeqsState),
     Bql(BqlState),
     Bsrch(BsrchState),
     FieldInfo(FieldInfoState),
@@ -168,6 +169,7 @@ impl UnifiedRequestState {
             UnifiedRequestState::BulkData(s) => s.on_partial(msg),
             UnifiedRequestState::HistDataStream(s) => s.on_partial(msg),
             UnifiedRequestState::Generic(s) => s.on_partial(msg),
+            UnifiedRequestState::Beqs(s) => s.on_partial(msg),
             UnifiedRequestState::Bql(s) => s.on_partial(msg),
             UnifiedRequestState::Bsrch(s) => s.on_partial(msg),
             UnifiedRequestState::FieldInfo(s) => s.on_partial(msg),
@@ -188,6 +190,7 @@ impl UnifiedRequestState {
             UnifiedRequestState::BulkData(s) => s.finish(msg),
             UnifiedRequestState::HistDataStream(s) => s.finish(msg),
             UnifiedRequestState::Generic(s) => s.finish(msg),
+            UnifiedRequestState::Beqs(s) => s.finish(msg),
             UnifiedRequestState::Bql(s) => s.finish(msg),
             UnifiedRequestState::Bsrch(s) => s.finish(msg),
             UnifiedRequestState::FieldInfo(s) => s.finish(msg),
@@ -214,6 +217,9 @@ impl UnifiedRequestState {
             }
             UnifiedRequestState::HistDataStream(s) => s.fail(error),
             UnifiedRequestState::Generic(s) => {
+                let _ = s.reply.send(Err(error));
+            }
+            UnifiedRequestState::Beqs(s) => {
                 let _ = s.reply.send(Err(error));
             }
             UnifiedRequestState::Bql(s) => {
@@ -1996,6 +2002,9 @@ fn create_request_state(
             UnifiedRequestState::BulkData(BulkDataState::new(field, reply))
         }
         PlannedRequestShape::Generic => UnifiedRequestState::Generic(GenericState::new(reply)),
+        PlannedRequestShape::Beqs => {
+            UnifiedRequestState::Beqs(BeqsState::new(params.include_security_errors, reply))
+        }
         PlannedRequestShape::Bql => UnifiedRequestState::Bql(BqlState::new(reply)),
         PlannedRequestShape::Bsrch => UnifiedRequestState::Bsrch(BsrchState::new(reply)),
         PlannedRequestShape::FieldInfo => {
