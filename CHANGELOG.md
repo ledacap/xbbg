@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+### Added
+
+- **Rust: read subscription status events incrementally.** `SubscriptionStatusState::event_sequence()` returns a cursor that counts every event recorded on a status handle, including those that have rolled out of the bounded `events()` history (128 entries). `events_since(cursor)` returns the events recorded after a cursor taken from an earlier snapshot, oldest first, or `None` when some of them have already rolled out, so a poller knows it missed events and must resynchronise from the topic, service and session state instead of silently skipping them. Existing accessors are unchanged.
+
 ## [1.9.0] - 2026-12-09
 
 ### Added
