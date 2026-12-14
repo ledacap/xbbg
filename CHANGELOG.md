@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Added
 
+- **Rust: read subscription status events incrementally.** `SubscriptionStatusState::event_sequence()` returns a cursor that counts every event recorded on a status handle, including those that have rolled out of the bounded `events()` history (128 entries). `events_since(cursor)` returns the events recorded after a cursor taken from an earlier snapshot, oldest first, or `None` when some of them have already rolled out, so a poller knows it missed events and must resynchronise from the topic, service and session state instead of silently skipping them. Existing accessors are unchanged.
 - **`xbbg-langgraph` supports Python 3.15.** Every package it depends on now publishes Python 3.15 wheels, so the adapter drops its `<3.15` bound and CI tests it on 3.15.
 
 ### Changed
