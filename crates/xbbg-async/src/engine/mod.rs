@@ -69,8 +69,8 @@ pub use subscription_status::{
     AdminStatusInfo, ServiceStatusInfo, SessionLifecycleState, SessionStatusInfo,
     SharedSubscriptionStatus, SubscriptionEventCategory, SubscriptionEventInfo,
     SubscriptionEventLevel, SubscriptionFailureInfo, SubscriptionFailureKind,
-    SubscriptionStatusHandle, SubscriptionStatusState, TopicLifecycleState, TopicStatusInfo,
-    WorkerHealth,
+    SubscriptionStatusHandle, SubscriptionStatusState, SubscriptionVendorReason,
+    TopicLifecycleState, TopicStatusInfo, WorkerHealth,
 };
 use subscription_status::{SubscriptionStatusScope, timestamp_now_us};
 use subscription_types::SubscriptionTypeResolver;

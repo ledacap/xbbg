@@ -26,6 +26,7 @@ use super::state::{
     subscription_forwarder_channel,
 };
 use super::subscription_pool::FeedRegistration;
+use super::subscription_status::TopicFailure;
 use super::{
     BlpAsyncError, EngineConfig, OverflowPolicy, SessionClaim, SessionLifecycleState,
     SharedSubscriptionStatus, SlabKey, SubscriptionCommandHandle, SubscriptionDelivery,
@@ -880,7 +881,7 @@ impl Feed {
                 lifecycle = Some(TopicLifecycleState::Streaming);
             }
             let mut failure = if let Some(end) = session_end {
-                Some((
+                Some(TopicFailure::local(
                     format!("{}: {}", end.message_type, end.detail),
                     SubscriptionFailureKind::Terminated,
                 ))
@@ -890,12 +891,14 @@ impl Feed {
                 } else {
                     SubscriptionFailureKind::Failure
                 };
-                Some((
+                Some(
                     failure_info
-                        .map(|(_, failure)| failure.reason.clone())
-                        .unwrap_or_else(|| "subscription ended".into()),
-                    kind,
-                ))
+                        .map(|(_, failure)| TopicFailure {
+                            kind,
+                            ..failure.details()
+                        })
+                        .unwrap_or_else(|| TopicFailure::local("subscription ended".into(), kind)),
+                )
             } else {
                 None
             };
@@ -937,7 +940,10 @@ impl Feed {
                     .min_by(|(left, _), (right, _)| left.cmp(right))
             {
                 let reason = format!("{field}: {category}");
-                failure = Some((reason.clone(), SubscriptionFailureKind::Failure));
+                failure = Some(TopicFailure::local(
+                    reason.clone(),
+                    SubscriptionFailureKind::Failure,
+                ));
                 consumer.active = false;
                 patch.events.push((
                     (usize::MAX, consumer.key),
@@ -1384,7 +1390,7 @@ struct ConsumerTopicStatus {
     lifecycle: Option<TopicLifecycleState>,
     streams_active: Option<bool>,
     errors: Vec<(String, String, bool)>,
-    failure: Option<(String, SubscriptionFailureKind)>,
+    failure: Option<TopicFailure>,
 }
 
 struct ConsumerStatusPatch {
@@ -1410,13 +1416,13 @@ impl ConsumerStatusPatch {
                 topic
                     .failure
                     .as_ref()
-                    .map(|(reason, kind)| (topic.key, reason.clone(), *kind))
+                    .map(|failure| (topic.key, failure.clone()))
             })
             .collect();
-        let last_failure = failures.last().map(|(_, reason, _)| reason.clone());
+        let last_failure = failures.last().map(|(_, failure)| failure.reason.clone());
         let mut sessions = self.owner.sessions.lock();
         sessions.update(source.id(), upstream);
-        for (key, _, _) in &failures {
+        for (key, _) in &failures {
             sessions.detach(source.id(), *key);
         }
         let current = self.owner.status.load();
