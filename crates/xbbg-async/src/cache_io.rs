@@ -411,8 +411,46 @@ fn replace_file(temporary: &Path, destination: &Path) -> std::io::Result<()> {
     fs::rename(temporary, destination)
 }
 
+/// Delays between attempts to replace a cache file that another process briefly holds open,
+/// about 0.4 s in all.
+#[cfg(windows)]
+const REPLACE_RETRY_DELAYS_MS: [u64; 8] = [1, 2, 5, 10, 20, 50, 100, 200];
+
+/// Replace `destination` with `temporary`, retrying while another process briefly holds either
+/// file open.
+///
+/// Antivirus real-time scanning and the search indexer open a newly written file without
+/// `FILE_SHARE_DELETE` for a few milliseconds. Renaming the temporary file, or replacing a
+/// destination written moments earlier, then fails with `ERROR_ACCESS_DENIED` or
+/// `ERROR_SHARING_VIOLATION`, although nothing is wrong. Those errors are retried for a bounded
+/// time; any other error, or a destination that is a directory, fails at once.
 #[cfg(windows)]
 fn replace_file(temporary: &Path, destination: &Path) -> std::io::Result<()> {
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    const ERROR_LOCK_VIOLATION: i32 = 33;
+
+    let mut delays = REPLACE_RETRY_DELAYS_MS.iter();
+    loop {
+        match replace_file_once(temporary, destination) {
+            Err(error)
+                if matches!(
+                    error.raw_os_error(),
+                    Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)
+                ) && !destination.is_dir() =>
+            {
+                let Some(delay) = delays.next() else {
+                    return Err(error);
+                };
+                std::thread::sleep(std::time::Duration::from_millis(*delay));
+            }
+            result => return result,
+        }
+    }
+}
+
+#[cfg(windows)]
+fn replace_file_once(temporary: &Path, destination: &Path) -> std::io::Result<()> {
     use std::mem::{offset_of, size_of};
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::fs::OpenOptionsExt;
@@ -803,6 +841,59 @@ mod tests {
         let writer_result = writer.join();
         reader_result.unwrap();
         writer_result.unwrap().unwrap();
+        let leftovers: Vec<_> = fs::read_dir(directory.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(leftovers.is_empty());
+    }
+
+    /// Open `path` the way a scanner does: readable, but without `FILE_SHARE_DELETE`, so it
+    /// cannot be replaced while the handle is open.
+    #[cfg(windows)]
+    fn hold_without_delete_sharing(path: &Path) -> File {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 0x1;
+        OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(path)
+            .unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn replacement_waits_out_a_brief_open_without_delete_sharing() {
+        let directory = tempfile::tempdir().unwrap();
+        let destination = directory.path().join("cache.json");
+        write_json_atomic(&destination, &"first").unwrap();
+
+        let held = hold_without_delete_sharing(&destination);
+        let release = std::thread::spawn(move || {
+            // Longer than writing and syncing the snapshot takes, shorter than the retries last.
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            drop(held);
+        });
+        write_json_atomic(&destination, &"second").unwrap();
+        release.join().unwrap();
+
+        assert_eq!(fs::read_to_string(&destination).unwrap(), "\"second\"");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn replacement_gives_up_when_the_destination_stays_held() {
+        let directory = tempfile::tempdir().unwrap();
+        let destination = directory.path().join("cache.json");
+        write_json_atomic(&destination, &"first").unwrap();
+
+        let held = hold_without_delete_sharing(&destination);
+        let error = write_json_atomic(&destination, &"second").unwrap_err();
+        drop(held);
+
+        assert!(error.contains("cannot replace cache file"), "{error}");
+        assert_eq!(fs::read_to_string(&destination).unwrap(), "\"first\"");
         let leftovers: Vec<_> = fs::read_dir(directory.path())
             .unwrap()
             .filter_map(Result::ok)
