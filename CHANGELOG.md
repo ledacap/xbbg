@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Added
 
+- **BREAKING (Rust): subscription failures keep Bloomberg's structured reason.** `SubscriptionFailureInfo` gains `vendor_reason: Option<Arc<SubscriptionVendorReason>>`, filled for `SubscriptionFailure` and `SubscriptionTerminated` messages that carry a `reason` block. `SubscriptionVendorReason` keeps `source`, `category`, `subcategory`, `code` (`errorCode`, or `code`) and `message` (`description`, or `message`) as the SDK sent them, so callers can branch on `category`/`code` (for example `BAD_SEC` against `NOT_MONITORABLE`) instead of parsing `reason`, which stays the display text. Failures xbbg raises itself (session end, field-error policy) have no vendor reason. Shared feeds pass the block to every consumer of the topic. `SubscriptionFailureInfo` and `SubscriptionVendorReason` are `#[non_exhaustive]`: code that built `SubscriptionFailureInfo` with a struct literal, or matched it without `..`, must change. Bindings are unchanged.
 - **`xbbg-langgraph` supports Python 3.15.** Every package it depends on now publishes Python 3.15 wheels, so the adapter drops its `<3.15` bound and CI tests it on 3.15.
 
 ### Changed

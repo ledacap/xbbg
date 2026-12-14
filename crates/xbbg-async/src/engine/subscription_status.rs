@@ -198,13 +198,69 @@ impl SubscriptionFailureKind {
     }
 }
 
+/// The `reason` block Bloomberg attached to a `SubscriptionFailure` or
+/// `SubscriptionTerminated` message, kept as the SDK delivered it.
+///
+/// `category` (for example `BAD_SEC` or `NOT_MONITORABLE`) and `code` are the
+/// stable parts to branch on; `message` is display text. Every field is
+/// optional because services and SDK versions populate different subsets.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SubscriptionVendorReason {
+    /// `reason.source`.
+    pub source: Option<String>,
+    /// `reason.category`.
+    pub category: Option<String>,
+    /// `reason.subcategory`.
+    pub subcategory: Option<String>,
+    /// `reason.errorCode`, or `reason.code` where a service names it that way.
+    pub code: Option<i32>,
+    /// `reason.description`, or `reason.message` where a service names it that way.
+    pub message: Option<String>,
+}
+
+/// A topic failure on its way into [`SubscriptionStatusState`].
+#[derive(Clone, Debug)]
+pub(super) struct TopicFailure {
+    pub(super) reason: String,
+    pub(super) kind: SubscriptionFailureKind,
+    pub(super) vendor_reason: Option<Arc<SubscriptionVendorReason>>,
+}
+
+impl TopicFailure {
+    /// A failure xbbg decided on itself, with no Bloomberg reason block.
+    pub(super) fn local(reason: String, kind: SubscriptionFailureKind) -> Self {
+        Self {
+            reason,
+            kind,
+            vendor_reason: None,
+        }
+    }
+}
+
 /// Recorded non-fatal failure for a single topic in a multi-topic subscription.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SubscriptionFailureInfo {
     pub topic: String,
+    /// Display text: Bloomberg's `reason.description`, or xbbg's own reason.
     pub reason: String,
     pub kind: SubscriptionFailureKind,
+    /// Bloomberg's structured reason, when the failure came from a
+    /// `SubscriptionFailure` or `SubscriptionTerminated` message that carried one.
+    /// `None` for failures xbbg raised itself (session end, field-error policy).
+    pub vendor_reason: Option<Arc<SubscriptionVendorReason>>,
     pub at_us: i64,
+}
+
+impl SubscriptionFailureInfo {
+    pub(super) fn details(&self) -> TopicFailure {
+        TopicFailure {
+            reason: self.reason.clone(),
+            kind: self.kind,
+            vendor_reason: self.vendor_reason.clone(),
+        }
+    }
 }
 
 /// Shared subscription status visible to worker and consumer-facing handles.
@@ -719,30 +775,40 @@ impl SubscriptionStatusState {
         reason: String,
         kind: SubscriptionFailureKind,
     ) -> Option<String> {
+        self.record_topic_failure(key, TopicFailure::local(reason, kind))
+    }
+
+    pub(super) fn record_topic_failure(
+        &mut self,
+        key: SlabKey,
+        failure: TopicFailure,
+    ) -> Option<String> {
         let topic = self.finalize_key(key)?;
-        let state = match kind {
+        self.publish_failure(topic.clone(), failure);
+        Some(topic)
+    }
+
+    fn publish_failure(&mut self, topic: String, failure: TopicFailure) {
+        let state = match failure.kind {
             SubscriptionFailureKind::Failure => TopicLifecycleState::Failed,
             SubscriptionFailureKind::Terminated => TopicLifecycleState::Terminated,
         };
         self.update_topic_state(&topic, state);
         let _ = self.set_topic_streams_active(&topic, false);
         self.failures.push(SubscriptionFailureInfo {
-            topic: topic.clone(),
-            reason,
-            kind,
+            topic,
+            reason: failure.reason,
+            kind: failure.kind,
+            vendor_reason: failure.vendor_reason,
             at_us: timestamp_now_us(),
         });
-        Some(topic)
     }
 
     /// Finalize a session's failed consumer topics without repeatedly scanning
     /// the active vectors once for every topic.
-    pub(super) fn record_failures(
-        &mut self,
-        failures: Vec<(SlabKey, String, SubscriptionFailureKind)>,
-    ) {
+    pub(super) fn record_failures(&mut self, failures: Vec<(SlabKey, TopicFailure)>) {
         let keys: std::collections::HashSet<_> = failures.iter().map(|failure| failure.0).collect();
-        for (key, reason, kind) in failures {
+        for (key, failure) in failures {
             let Some(topic) = self
                 .key_to_topic
                 .remove(&key)
@@ -752,18 +818,7 @@ impl SubscriptionStatusState {
             };
             self.topic_to_key.remove(&topic);
             self.metrics.remove(&key);
-            let state = match kind {
-                SubscriptionFailureKind::Failure => TopicLifecycleState::Failed,
-                SubscriptionFailureKind::Terminated => TopicLifecycleState::Terminated,
-            };
-            self.update_topic_state(&topic, state);
-            self.set_topic_streams_active(&topic, false);
-            self.failures.push(SubscriptionFailureInfo {
-                topic: topic.clone(),
-                reason: reason.clone(),
-                kind,
-                at_us: timestamp_now_us(),
-            });
+            self.publish_failure(topic, failure);
         }
         #[cfg(test)]
         {

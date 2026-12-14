@@ -4152,3 +4152,71 @@ async fn first_sdk_deactivation_without_prior_activation_marks_state_not_polling
     let late_resumed = late.next_delivery(1).await.unwrap().commit().unwrap();
     assert!(state_flag(&late_resumed.data, "live", 0));
 }
+
+#[tokio::test]
+async fn subscription_failures_keep_bloomberg_reason_block() {
+    let (hub, _) = hub();
+    let handle = hub
+        .subscribe(request(
+            &[
+                "SYNTH BAD US Equity",
+                "SYNTH END US Equity",
+                "SYNTH OK US Equity",
+            ],
+            &["BID"],
+        ))
+        .await
+        .unwrap();
+    let (session, bad) = test_feed(&hub, "SYNTH BAD US Equity");
+    let (_, ended) = test_feed(&hub, "SYNTH END US Equity");
+    session.status_json(
+        bad,
+        "SubscriptionFailure",
+        r#"{"reason":{"source":"synthetic-source","category":"BAD_SEC","subcategory":"INVALID_SECURITY","errorCode":-1,"description":"Synthetic invalid security"}}"#,
+    );
+    // Some services name the fields `code` and `message`.
+    session.status_json(
+        ended,
+        "SubscriptionTerminated",
+        r#"{"reason":{"category":"NOT_MONITORABLE","code":12,"message":"Synthetic terminated reason"}}"#,
+    );
+
+    let status = handle.status().load();
+    let failures = status.failures();
+    assert_eq!(failures.len(), 2);
+    let bad = failures
+        .iter()
+        .find(|failure| failure.topic == "SYNTH BAD US Equity")
+        .unwrap();
+    assert_eq!(bad.kind, SubscriptionFailureKind::Failure);
+    assert_eq!(bad.reason, "Synthetic invalid security");
+    let raw = bad.vendor_reason.as_deref().expect("reason block kept");
+    assert_eq!(raw.source.as_deref(), Some("synthetic-source"));
+    assert_eq!(raw.category.as_deref(), Some("BAD_SEC"));
+    assert_eq!(raw.subcategory.as_deref(), Some("INVALID_SECURITY"));
+    assert_eq!(raw.code, Some(-1));
+    assert_eq!(raw.message.as_deref(), Some("Synthetic invalid security"));
+
+    let ended = failures
+        .iter()
+        .find(|failure| failure.topic == "SYNTH END US Equity")
+        .unwrap();
+    assert_eq!(ended.kind, SubscriptionFailureKind::Terminated);
+    assert_eq!(ended.reason, "Synthetic terminated reason");
+    let raw = ended.vendor_reason.as_deref().expect("reason block kept");
+    assert_eq!(raw.category.as_deref(), Some("NOT_MONITORABLE"));
+    assert_eq!(raw.code, Some(12));
+    assert_eq!(raw.message.as_deref(), Some("Synthetic terminated reason"));
+    assert_eq!(raw.source, None);
+    drop(status);
+
+    // A failure xbbg decides on itself carries no Bloomberg reason.
+    session.session_event("SessionTerminated");
+    let status = handle.status().load();
+    let local = status
+        .failures()
+        .iter()
+        .find(|failure| failure.topic == "SYNTH OK US Equity")
+        .expect("session end fails the remaining topic");
+    assert_eq!(local.vendor_reason, None);
+}

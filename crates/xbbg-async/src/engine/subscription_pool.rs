@@ -25,10 +25,12 @@ use super::state::{
     FieldKind, MessageOutcome, SubscriptionForwarder, SubscriptionMetrics, SubscriptionSender,
     SubscriptionState, SubscriptionTerminator, subscription_forwarder_channel,
 };
+use super::subscription_status::TopicFailure;
 use super::{
     BlpAsyncError, EngineConfig, OverflowPolicy, SESSION_STARTUP_TIMEOUT_MS, SessionLifecycleState,
     SharedSubscriptionStatus, SlabKey, SubscriptionEventCategory, SubscriptionEventLevel,
-    SubscriptionFailureKind, WorkerHealth, attach_auth_context, build_session_options,
+    SubscriptionFailureKind, SubscriptionVendorReason, WorkerHealth, attach_auth_context,
+    build_session_options,
 };
 
 type RegisteredSubscriptions = (
@@ -160,8 +162,7 @@ enum StatusMutation {
     Failed {
         key: SlabKey,
         fallback_topic: String,
-        reason: String,
-        kind: SubscriptionFailureKind,
+        failure: TopicFailure,
         message_type: &'static str,
     },
     StreamsActive {
@@ -220,12 +221,12 @@ impl StatusMutation {
             Self::Failed {
                 key,
                 fallback_topic,
-                reason,
-                kind,
+                failure,
                 message_type,
             } => {
+                let reason = failure.reason.clone();
                 let topic = status
-                    .record_failure(key, reason.clone(), kind)
+                    .record_topic_failure(key, failure)
                     .unwrap_or(fallback_topic);
                 status.record_subscription_event(
                     message_type,
@@ -900,12 +901,17 @@ impl SubscriptionWorkerState {
     ) {
         let msg_type_name = msg.message_type();
         let msg_type = msg_type_name.as_str();
+        let vendor_reason = matches!(msg_type, "SubscriptionFailure" | "SubscriptionTerminated")
+            .then(|| extract_vendor_reason(msg))
+            .flatten()
+            .map(Arc::new);
         let reason = msg
             .elements()
             .get_by_str("reason")
             .and_then(|value| value.get_by_str("description"))
             .and_then(|value| value.get_str(0))
-            .map(str::to_string);
+            .map(str::to_string)
+            .or_else(|| vendor_reason.as_ref().and_then(|raw| raw.message.clone()));
 
         for correlation_id in msg.correlation_ids() {
             let Some(dispatch_key) = DispatchKey::from_correlation_id(&correlation_id) else {
@@ -956,8 +962,11 @@ impl SubscriptionWorkerState {
                             mutations.push(StatusMutation::Failed {
                                 key,
                                 fallback_topic: topic.clone(),
-                                reason: reason_text.clone(),
-                                kind: SubscriptionFailureKind::Failure,
+                                failure: TopicFailure {
+                                    reason: reason_text.clone(),
+                                    kind: SubscriptionFailureKind::Failure,
+                                    vendor_reason: vendor_reason.clone(),
+                                },
                                 message_type: "SubscriptionFailure",
                             });
                             xbbg_log::warn!(
@@ -1009,8 +1018,11 @@ impl SubscriptionWorkerState {
                             mutations.push(StatusMutation::Failed {
                                 key,
                                 fallback_topic: topic.clone(),
-                                reason: reason_text.clone(),
-                                kind: SubscriptionFailureKind::Terminated,
+                                failure: TopicFailure {
+                                    reason: reason_text.clone(),
+                                    kind: SubscriptionFailureKind::Terminated,
+                                    vendor_reason: vendor_reason.clone(),
+                                },
                                 message_type: "SubscriptionTerminated",
                             });
                             xbbg_log::warn!(
@@ -1635,6 +1647,27 @@ fn extract_reason_description(msg: &xbbg_core::Message<'_>) -> Option<String> {
         }
     }
     None
+}
+
+/// The structured `reason` block of a subscription status message, or `None` when the message
+/// carries no `reason` element. Empty strings count as absent.
+fn extract_vendor_reason(msg: &xbbg_core::Message<'_>) -> Option<SubscriptionVendorReason> {
+    let reason = msg.elements().get_by_str("reason")?;
+    let text = |name: &str| {
+        reason
+            .get_by_str(name)
+            .and_then(|value| value.get_str(0))
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    };
+    let code = |name: &str| reason.get_by_str(name).and_then(|value| value.get_i32(0));
+    Some(SubscriptionVendorReason {
+        source: text("source"),
+        category: text("category"),
+        subcategory: text("subcategory"),
+        code: code("errorCode").or_else(|| code("code")),
+        message: text("description").or_else(|| text("message")),
+    })
 }
 
 struct SubscriptionWorkerHandleInner {
