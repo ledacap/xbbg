@@ -311,11 +311,10 @@ impl<'de> Deserialize<'de> for Operation {
 /// Tells the pump which Arrow schema/extractor to use for the response.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ExtractorType {
+    /// BEQS: one row per security. BeqsRequest defaults to the generic extractor.
+    Beqs,
     /// BQL: Bloomberg Query Language responses.
     Bql,
-    /// BEQS: one row per screened security, with a column per screen column. Only for
-    /// `BeqsRequest`; the default for BEQS stays [`ExtractorType::Generic`].
-    Beqs,
     /// BSRCH: Bloomberg Search responses.
     Bsrch,
     /// Bulk data extractor: [ticker, field, row_idx, col1, col2, ...]
