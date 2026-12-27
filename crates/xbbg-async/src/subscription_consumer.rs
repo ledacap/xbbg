@@ -1164,7 +1164,8 @@ mod tests {
         tx.try_send(Ok(update("BID", 1))).unwrap();
         let pending = PendingUpdates::default();
         {
-            let mut draining = Box::pin(pending.drain_forwarder(std::future::pending(), &mut rx));
+            let mut draining =
+                std::pin::pin!(pending.drain_forwarder(std::future::pending(), &mut rx));
             assert!(matches!(
                 draining
                     .as_mut()
@@ -1216,7 +1217,7 @@ mod tests {
         let operation = consumer.operations.lock().await;
         let mut signal = consumer.close_signal.subscribe();
         {
-            let mut closing = Box::pin(consumer.unsubscribe(true, None));
+            let mut closing = std::pin::pin!(consumer.unsubscribe(true, None));
             assert!(matches!(
                 closing
                     .as_mut()
@@ -1278,7 +1279,7 @@ mod tests {
         let (tx, rx) = subscription_channel_with_policy(2, OverflowPolicy::DropOldest);
         let consumer = SubscriptionConsumer::from_receiver(rx);
         {
-            let mut read = Box::pin(consumer.next_delivery(8));
+            let mut read = std::pin::pin!(consumer.next_delivery(8));
             assert!(matches!(
                 read.as_mut().poll(&mut Context::from_waker(Waker::noop())),
                 Poll::Pending
@@ -1576,7 +1577,7 @@ mod tests {
                 .poll(&mut Context::from_waker(Waker::noop())),
             Poll::Pending
         ));
-        let mut control = Box::pin(async {
+        let mut control = std::pin::pin!(async {
             let _mutation = consumer.operations.lock().await;
             tx.try_send(Ok(update("ASK", 1))).unwrap();
             tx.try_send(Ok(update("ASK", 2))).unwrap();
@@ -1769,7 +1770,7 @@ mod tests {
         let consumer = SubscriptionConsumer::from_receiver(rx);
         let operation = consumer.operations.lock().await;
         {
-            let mut closing = Box::pin(consumer.prepare_unsubscribe_deliveries(true, None));
+            let mut closing = std::pin::pin!(consumer.prepare_unsubscribe_deliveries(true, None));
             assert!(matches!(
                 closing
                     .as_mut()
