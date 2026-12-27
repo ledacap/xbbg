@@ -409,6 +409,7 @@ mod tests {
     }
 
     async fn subscribe(entry: &Arc<FixtureEntry>) -> Arc<HostSubscription> {
+        xbbg_host::sdk::locate_and_load(&Default::default()).expect("Bloomberg test runtime");
         let subscription = open(
             Arc::clone(entry),
             vec![TOPIC.to_owned()],
