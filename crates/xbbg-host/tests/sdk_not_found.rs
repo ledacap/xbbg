@@ -7,8 +7,7 @@ use std::path::Path;
 use xbbg_host::sdk::{LocateRequest, SourceKind, locate_and_load, locate_and_load_json};
 use xbbg_sdk::Platform;
 
-fn bogus_library(dir: &Path) -> std::path::PathBuf {
-    let platform = Platform::host().expect("a supported test platform");
+fn bogus_library(dir: &Path, platform: Platform) -> std::path::PathBuf {
     let bogus = dir.join(platform.library_names()[0]);
     std::fs::write(&bogus, b"this is not a shared library").expect("write bogus library");
     bogus
@@ -19,7 +18,14 @@ fn nothing_loadable_lists_every_rejection() {
     let dir = tempfile::tempdir().expect("temp dir");
     let bogus_dir = dir.path().join("bogus");
     std::fs::create_dir(&bogus_dir).expect("create dir");
-    let bogus = bogus_library(&bogus_dir);
+    // An empty environment still searches the installed Terminal. Use foreign
+    // library names so the real runtime cannot satisfy this negative test.
+    let platform = if cfg!(windows) {
+        Platform::LinuxX86_64
+    } else {
+        Platform::WindowsX86_64
+    };
+    let bogus = bogus_library(&bogus_dir, platform);
     let missing = dir.path().join("missing");
 
     // A view with only two variables: nothing from the process environment can load. The
@@ -29,6 +35,8 @@ fn nothing_loadable_lists_every_rejection() {
             ("BLPAPI_ROOT".to_owned(), missing.display().to_string()),
             ("BLPAPI_LIB_DIR".to_owned(), bogus_dir.display().to_string()),
         ])),
+        platform: Some(platform),
+        cache_root: Some(dir.path().join("cache")),
         skip_system: true,
         ..LocateRequest::default()
     };
@@ -64,7 +72,10 @@ fn nothing_loadable_lists_every_rejection() {
 #[test]
 fn an_explicit_path_that_does_not_load_is_not_replaced_by_another_rule() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let bogus = bogus_library(dir.path());
+    let bogus = bogus_library(
+        dir.path(),
+        Platform::host().expect("a supported test platform"),
+    );
 
     // The process environment (BLPAPI_LIB_DIR / BLPAPI_ROOT) names a runtime that would load.
     let request = LocateRequest {

@@ -799,8 +799,10 @@ mod tests {
 
     #[test]
     fn every_rule_in_order() {
-        let tmp = temp();
+        // POSIX path lists use colons, so pass relative entries without a Windows drive prefix.
+        let tmp = tempfile::tempdir_in(".").expect("temp dir");
         let root = tmp.path();
+        let relative = Path::new(root.file_name().unwrap());
         let explicit = root.join("explicit/anything.bin");
         touch(&explicit);
         touch(&root.join("libdir/libblpapi3_64.so"));
@@ -824,8 +826,8 @@ mod tests {
                     "LD_LIBRARY_PATH",
                     format!(
                         "{}:{}",
-                        root.join("ld1").display(),
-                        root.join("ld2").display()
+                        relative.join("ld1").display(),
+                        relative.join("ld2").display()
                     ),
                 ),
             ],
@@ -1051,7 +1053,10 @@ mod tests {
         ] {
             let root = temp();
             touch(&root.path().join(relative));
-            let found = locate(&request(platform, &[("BLPAPI_ROOT", text(root.path()))]));
+            let mut found = locate(&request(platform, &[("BLPAPI_ROOT", text(root.path()))]));
+            found
+                .candidates
+                .retain(|c| c.source == SourceKind::BlpapiRoot);
             assert_eq!(
                 paths(&found),
                 [root.path().join(relative)],
@@ -1198,7 +1203,9 @@ mod tests {
 
     #[test]
     fn search_path_directories_are_searched_in_variable_order() {
-        let tmp = temp();
+        // Keep drive letters out of the simulated POSIX path lists.
+        let tmp = tempfile::tempdir_in(".").expect("temp dir");
+        let relative = Path::new(tmp.path().file_name().unwrap());
         let (a, b, c) = (
             tmp.path().join("a"),
             tmp.path().join("b"),
@@ -1212,7 +1219,11 @@ mod tests {
             LINUX,
             &[(
                 "LD_LIBRARY_PATH",
-                format!(":{}::{}:", b.display(), a.display()),
+                format!(
+                    ":{}::{}:",
+                    relative.join("b").display(),
+                    relative.join("a").display()
+                ),
             )],
         ));
         assert_eq!(
@@ -1230,9 +1241,9 @@ mod tests {
         let found = locate(&request(
             Platform::MacosAarch64,
             &[
-                ("DYLD_FALLBACK_LIBRARY_PATH", text(&c)),
-                ("DYLD_LIBRARY_PATH", text(&a)),
-                ("LD_LIBRARY_PATH", text(&b)),
+                ("DYLD_FALLBACK_LIBRARY_PATH", text(&relative.join("c"))),
+                ("DYLD_LIBRARY_PATH", text(&relative.join("a"))),
+                ("LD_LIBRARY_PATH", text(&relative.join("b"))),
             ],
         ));
         assert_eq!(
@@ -1254,13 +1265,16 @@ mod tests {
         touch(&c.join("blpapi3_64.dll"));
         fs::create_dir_all(&a).expect("create dir");
         // The view's own spelling of the name, as Node's process.env has it on Windows.
-        let found = locate(&request(
+        let mut found = locate(&request(
             Platform::WindowsX86_64,
             &[(
                 "Path",
                 format!("{} ; \"{}\" ;; {}", a.display(), b.display(), c.display()),
             )],
         ));
+        found
+            .candidates
+            .retain(|c| c.source == SourceKind::SearchPath);
         assert_eq!(
             paths(&found),
             [b.join("blpapi3_64.dll"), c.join("blpapi3_64.dll")]
@@ -1370,7 +1384,7 @@ mod tests {
             terminal[0].path,
             home.path().join("blp/DAPI/libblpapi3_64.so")
         );
-        assert_eq!(terminal[0].detail, text(&home.path().join("blp/DAPI")));
+        assert_eq!(Path::new(&terminal[0].detail), home.path().join("blp/DAPI"));
     }
 
     #[test]

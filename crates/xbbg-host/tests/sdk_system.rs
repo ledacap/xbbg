@@ -9,14 +9,14 @@
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 
-use xbbg_host::sdk::{LocateRequest, SourceKind, locate_and_load};
+use xbbg_host::sdk::{LocateRequest, SourceKind, locate, locate_and_load};
 use xbbg_sdk::Platform;
 
 #[test]
 fn the_operating_systems_search_is_tried_after_the_listed_rules() {
     let platform = Platform::host().expect("a supported test platform");
     let empty = tempfile::tempdir().expect("temp dir");
-    // An empty view and an empty cache: no listed rule can find anything.
+    // Even with an empty environment and cache, a Terminal can be installed.
     let request = LocateRequest {
         env: Some(BTreeMap::new()),
         cache_root: Some(empty.path().to_owned()),
@@ -25,7 +25,19 @@ fn the_operating_systems_search_is_tried_after_the_listed_rules() {
 
     match locate_and_load(&request) {
         Ok(loaded) => {
-            assert_eq!(loaded.source, SourceKind::System);
+            // A Terminal installation takes precedence over the system search.
+            let listed = locate(&request);
+            if let Some(candidate) = listed
+                .candidates
+                .iter()
+                .find(|candidate| !loaded.rejected.iter().any(|r| r.path == candidate.path))
+            {
+                assert_eq!(candidate.source, SourceKind::Terminal);
+                assert_eq!(loaded.source, SourceKind::Terminal);
+                assert_eq!(loaded.path, candidate.path);
+            } else {
+                assert_eq!(loaded.source, SourceKind::System);
+            }
             assert!(loaded.path.is_absolute(), "{}", loaded.path.display());
             assert_eq!(xbbg_core::loaded_sdk_path(), Some(loaded.path.as_path()));
             let (major, ..) = xbbg_core::sdk_version();
@@ -51,13 +63,14 @@ fn the_operating_systems_search_is_tried_after_the_listed_rules() {
             );
             assert!(xbbg_core::loaded_sdk_path().is_none());
 
+            let refusals_before_system = &error.rejected[..error.rejected.len() - 1];
             // Turned off, the search does not appear at all.
             let hermetic = LocateRequest {
                 skip_system: true,
                 ..request
             };
             let error = locate_and_load(&hermetic).expect_err("nothing to load");
-            assert!(error.rejected.is_empty(), "{:?}", error.rejected);
+            assert_eq!(error.rejected, refusals_before_system);
         }
     }
 }
