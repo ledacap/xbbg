@@ -979,6 +979,7 @@ mod tests {
     const WAIT: Duration = Duration::from_secs(10);
 
     async fn subscribe(source: &SubscriptionFixture) -> HostSubscription {
+        xbbg_host::sdk::locate_and_load(&Default::default()).expect("Bloomberg test runtime");
         let stream = source
             .subscribe(SubscribeRequest {
                 topics: vec![TOPIC.into()],
