@@ -225,6 +225,11 @@ rust_name = "Generic"
 value = "generic"
 doc = "Generic flattener: [path, type, value_str, value_num, value_date]"
 
+[extractors.BEQS]
+rust_name = "Beqs"
+value = "beqs"
+doc = "BEQS: one row per security. BeqsRequest defaults to the generic extractor."
+
 [extractors.BQL]
 rust_name = "Bql"
 value = "bql"
