@@ -101,10 +101,10 @@ arrow-select = "60.2.0"
 # ── Async runtime and concurrency ─────────────────────────────────────────────
 arc-swap = "1.9.2"
 futures-util = "0.3.34"
-parking_lot = "0.12.5"
+parking_lot = "0.13"
 slab = "0.4.12"
 smallvec = { version = "1.15", features = ["union"] }
-tokio = "1.53"
+tokio = "1.55"
 
 # ── Date, time, and zone handling ─────────────────────────────────────────────
 # Trimmed by 6 of 8 members. xbbg-async and xbbg-bench restore the default set

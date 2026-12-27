@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Changed
 
+- **Rust runtime dependencies.** The workspace now requires Tokio 1.55 and parking_lot 0.13. Applications enabling Tokio's parking_lot feature can share one locking implementation with xbbg-async and the JNI binding.
 - **BREAKING (Rust): Arrow 60.** The Rust crates move from Arrow 59 to Arrow 60 (floor 60.2.0; 60.1.0 is the patched floor for RUSTSEC-2026-0442 on this major), the major DuckDB and `pyo3-arrow` 0.21 use. `RecordBatch`, `Schema` and the other Arrow types in `xbbg_core`, `xbbg-async`, `xbbg-recipes` and `xbbg-arrow` signatures are Arrow 60 types, so a Rust application must use Arrow 60 too. Schema metadata is now `arrow_schema::Metadata` rather than `HashMap<String, String>`; `xbbg_async::diagnostics::ResultDiagnostics::into_schema_metadata` still returns a `HashMap`. No `xbbg.*` metadata key, encoding or column type changed.
 - **Python binding on pyo3 0.30.** The extension moves to pyo3 0.30, `pyo3-arrow` 0.21 and `pyo3-async-runtimes` 0.30. Arrow data still crosses into Python through the Arrow C data interface, so `pyarrow`, polars and pandas results are unchanged.
 
