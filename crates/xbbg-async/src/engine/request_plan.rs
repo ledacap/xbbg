@@ -83,6 +83,7 @@ pub(crate) enum PlannedRequestShape {
     HistData(PlannedOutput),
     BulkData,
     Generic,
+    Beqs,
     Bql,
     Bsrch,
     FieldInfo,
@@ -111,6 +112,10 @@ impl PlannedRequestShape {
             ExtractorType::Generic => {
                 reject_format_for_shape(params, "Generic")?;
                 Ok(Self::Generic)
+            }
+            ExtractorType::Beqs => {
+                reject_format_for_shape(params, "Beqs")?;
+                Ok(Self::Beqs)
             }
             ExtractorType::Bql => {
                 reject_format_for_shape(params, "Bql")?;
@@ -145,6 +150,7 @@ impl PlannedRequestShape {
             Self::RefData(_)
                 | Self::HistData(_)
                 | Self::BulkData
+                | Self::Beqs
                 | Self::Bql
                 | Self::IntradayBar
                 | Self::IntradayTick
@@ -181,6 +187,7 @@ fn validate_extractor_compatibility(
             (operation, extractor),
             (Operation::ReferenceData, ExtractorType::BulkData)
                 | (Operation::FieldSearch, ExtractorType::FieldInfo)
+                | (Operation::Beqs, ExtractorType::Beqs)
         )
     {
         return Ok(());
@@ -1654,5 +1661,42 @@ mod tests {
         let prepared = PreparedRequest::prepare(search, &empty_schema()).unwrap();
         assert_eq!(prepared.params().search_spec.as_deref(), Some("price"));
         assert!(prepared.params().fields.is_none());
+    }
+
+    #[test]
+    fn beqs_extractor_is_opt_in_and_only_for_beqs_requests() {
+        assert_eq!(ExtractorType::parse("beqs"), Some(ExtractorType::Beqs));
+        let screen = |extractor: Option<ExtractorType>, operation: Operation| RequestParams {
+            service: Service::RefData.to_string(),
+            operation: operation.to_string(),
+            elements: Some(vec![("screenName".into(), "SYNTHETIC".into())]),
+            extractor: extractor.unwrap_or_default(),
+            extractor_set: extractor.is_some(),
+            ..Default::default()
+        };
+
+        // BEQS stays on the generic flattener unless the caller asks for rows.
+        let default =
+            PreparedRequest::prepare(screen(None, Operation::Beqs), &empty_schema()).unwrap();
+        assert_eq!(default.shape(), PlannedRequestShape::Generic);
+        assert!(!default.shape().has_key_column());
+
+        let rows = PreparedRequest::prepare(
+            screen(Some(ExtractorType::Beqs), Operation::Beqs),
+            &empty_schema(),
+        )
+        .unwrap();
+        assert_eq!(rows.shape(), PlannedRequestShape::Beqs);
+        assert!(rows.shape().has_key_column());
+
+        let wrong = PreparedRequest::prepare(
+            screen(Some(ExtractorType::Beqs), Operation::ReferenceData),
+            &empty_schema(),
+        );
+        assert!(
+            matches!(&wrong, Err(BlpAsyncError::ConfigError { detail }) if detail.contains("not compatible")),
+            "{:?}",
+            wrong.err()
+        );
     }
 }

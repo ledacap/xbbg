@@ -300,9 +300,9 @@ impl ResultDiagnostics {
         .attach(RecordBatch::new_empty(Arc::new(Schema::empty())));
         let mut metadata = carrier.schema_ref().metadata().clone();
         if let Some(errors) = encode_field_errors(&self.field_errors)? {
-            metadata.insert(METADATA_KEY_FIELD_ERRORS.to_owned(), errors);
+            metadata.insert(METADATA_KEY_FIELD_ERRORS, errors);
         }
-        Ok(metadata)
+        Ok(metadata.into())
     }
 }
 
@@ -576,7 +576,7 @@ mod tests {
             .attach(RecordBatch::new_empty(Arc::new(Schema::empty())))
             .schema_ref()
             .metadata()
-            .clone()
+            .into()
     }
 
     fn security_error() -> SecurityErrorMeta {
