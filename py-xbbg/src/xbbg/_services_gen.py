@@ -94,6 +94,9 @@ class Operation(str, Enum):
 class ExtractorHint(str, Enum):
     """Hint for which Arrow extractor to use."""
 
+    BEQS = "beqs"
+    """BEQS: one row per security. BeqsRequest defaults to the generic extractor."""
+
     BQL = "bql"
     """BQL: Bloomberg Query Language responses."""
 
